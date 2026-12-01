@@ -115,6 +115,13 @@ async function readTimedJson<T>(response: Response, request: string, requestStar
   return data
 }
 
+async function fetchModuleVersion(module: string) {
+  const params = new URLSearchParams({ view: "module-version", module })
+  const response = await fetch(`/api/questions?${params}`, { cache: "no-store", headers: storedAuthHeaders() })
+  if (!response.ok) throw new Error("Unable to check the module version.")
+  return await response.json() as { version: string | null; updatedAt: string | null }
+}
+
 /** Fetch a filtered set, or the intentionally requested full bank, in bounded concurrent pages. */
 async function fetchFromDb(
   filter: QuestionSetFilter,
@@ -151,11 +158,14 @@ async function fetchFromDb(
           signal,
         })
         if (!response.ok) throw new Error(`Question page ${page} unavailable`)
-        const data = await readTimedJson<{ questions?: Question[] }>(
+        const data = await readTimedJson<{ questions?: Question[]; updatedAt?: string | null }>(
           response,
           filter.module ? "module-questions:page" : "full-bank:page",
           startedAt,
         )
+        if ((data.updatedAt ?? null) !== (first.updatedAt ?? null)) {
+          throw new Error("The question bank changed during loading. Try again.")
+        }
         pageResults[page - 1] = Array.isArray(data.questions) ? data.questions : []
       }
     }
@@ -270,6 +280,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
   const automaticModules = useRef<ReturnType<typeof createAutomaticModuleCache> | null>(null)
   if (!automaticModules.current) automaticModules.current = createAutomaticModuleCache({
     read: (owner, module) => loadMcqPack(owner, module),
+    version: (_, module) => fetchModuleVersion(module),
     fetch: async (owner, module) => {
       if (sessionOwner.current !== owner) return null
       const result = await fetchFromDb({ module }, new AbortController().signal)
@@ -277,7 +288,8 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
         ? { questions: result.questions, updatedAt: result.updatedAt } : null
     },
     save: async (owner, module, content) => {
-      await saveMcqPack(owner, module, content.questions, content.updatedAt)
+      if (sessionOwner.current !== owner) return
+      await saveMcqPack(owner, module, content.questions, content.updatedAt, content.moduleVersion)
       const packs = await listOfflinePacks(owner)
       if (sessionOwner.current === owner) setOfflinePacks(packs)
     },
@@ -476,11 +488,14 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
     if (typeof navigator !== "undefined" && !navigator.onLine) return { ok: false, error: "Connect to the internet to download this module." }
     setOfflineLoading(true)
     try {
-      const controller = new AbortController()
-      const result = await fetchFromDb({ module }, controller.signal)
-      if (!result.questions) return { ok: false, error: "The module could not be downloaded." }
-      await saveMcqPack(userId, module, result.questions, result.updatedAt)
+      const revision = await fetchModuleVersion(module).catch(() => null)
+      const result = await fetchFromDb({ module }, new AbortController().signal)
+      if (!result.questions || sessionOwner.current !== userId) {
+        return { ok: false, error: "The module could not be downloaded." }
+      }
+      const moduleVersion = revision?.updatedAt === result.updatedAt ? revision.version ?? undefined : undefined
       automaticModules.current?.invalidate(userId, module)
+      await saveMcqPack(userId, module, result.questions, result.updatedAt, moduleVersion)
       questionSetCache.current.set(`${userId}\u0000${module}\u0000*\u0000*`, result.questions)
       await refreshOfflinePacks()
       return { ok: true }
@@ -491,15 +506,15 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
 
   const removeDownloadedModule = useCallback(async (module: string) => {
     if (!userId) return
-    await deleteOfflinePack(mcqPackId(userId, module))
     automaticModules.current?.invalidate(userId, module)
+    await deleteOfflinePack(mcqPackId(userId, module))
     questionSetCache.current.delete(`${userId}\u0000${module}\u0000*\u0000*`)
     await refreshOfflinePacks()
   }, [refreshOfflinePacks, userId])
 
   const removeOfflinePack = useCallback(async (id: string) => {
-    await deleteOfflinePack(id)
     automaticModules.current?.clear()
+    await deleteOfflinePack(id)
     await refreshOfflinePacks()
   }, [refreshOfflinePacks])
 

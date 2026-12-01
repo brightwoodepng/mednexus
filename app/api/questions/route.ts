@@ -4,6 +4,7 @@ import { boundedPagination, measuredJson } from "@/lib/api-efficiency"
 import {
   buildQuestionCatalog,
   getGameQuestionCatalog,
+  getModuleQuestionVersion,
   getQuestionBankMetadata,
   getQuestionCatalog,
   getQuestionPage,
@@ -101,6 +102,22 @@ export async function GET(req: NextRequest) {
       return noStore(addServerTiming(response, {
         auth: authDuration,
         database: performance.now() - databaseStartedAt,
+      }))
+    }
+
+    if (req.nextUrl.searchParams.get("view") === "module-version") {
+      if (!await requireAuthenticatedUser(req)) {
+        return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
+      }
+      const moduleName = req.nextUrl.searchParams.get("module")?.trim()
+      if (!moduleName) return noStore(NextResponse.json({ error: "Module is required" }, { status: 400 }))
+      const databaseStartedAt = performance.now()
+      const version = await getModuleQuestionVersion(moduleName)
+      return noStore(measuredJson({
+        route: "GET /api/questions?view=module-version",
+        queryStartedAt: databaseStartedAt,
+        rowCount: 1,
+        payload: version,
       }))
     }
 

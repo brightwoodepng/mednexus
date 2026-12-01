@@ -15,6 +15,7 @@ export type OfflinePack = {
   itemCount: number
   downloadedAt: string
   updatedAt: string | null
+  moduleVersion?: string
   bytes: number
 }
 
@@ -61,12 +62,12 @@ export function mcqPackId(ownerId: string, module: string) {
   return `mcq:${ownerId}:${module}`
 }
 
-export async function saveMcqPack(ownerId: string, module: string, questions: Question[], updatedAt: string | null) {
+export async function saveMcqPack(ownerId: string, module: string, questions: Question[], updatedAt: string | null, moduleVersion?: string) {
   const db = await openOfflineDb()
   const serialised = JSON.stringify(questions)
   const pack: OfflinePack = {
     id: mcqPackId(ownerId, module), kind: "mcq-module", ownerId, title: module, questions,
-    downloadedAt: new Date().toISOString(), updatedAt, bytes: new Blob([serialised]).size, itemCount: questions.length,
+    downloadedAt: new Date().toISOString(), updatedAt, moduleVersion, bytes: new Blob([serialised]).size, itemCount: questions.length,
   }
   await requestResult(db.transaction(PACKS, "readwrite").objectStore(PACKS).put(pack))
   db.close()

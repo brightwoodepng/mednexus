@@ -4,6 +4,7 @@ import { NextRequest } from "next/server"
 const requireAuthenticatedUser = vi.fn()
 const getQuestionPage = vi.fn()
 const getQuestionBankMetadata = vi.fn()
+const getModuleQuestionVersion = vi.fn()
 const getQuestionCatalog = vi.fn()
 const getQuestionsByIds = vi.fn()
 
@@ -12,6 +13,7 @@ vi.mock("@/lib/question-bank-server", () => ({
   getQuestionBankStatus: vi.fn(),
   getQuestionPage,
   getQuestionBankMetadata,
+  getModuleQuestionVersion,
   getQuestionCatalog,
   getQuestionsByIds,
 }))
@@ -35,6 +37,25 @@ describe("question transfer security", () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ count: 123, updatedAt: null })
     expect(getQuestionPage).not.toHaveBeenCalled()
+  })
+
+  it("returns a module version to authenticated learners without loading question pages", async () => {
+    requireAuthenticatedUser.mockResolvedValue({ uid: "learner-1" })
+    const version = { version: "pg:abc", updatedAt: null }
+    getModuleQuestionVersion.mockResolvedValue(version)
+    const { GET } = await import("@/app/api/questions/route")
+    const response = await GET(request("/api/questions?view=module-version&module=Cardiology"))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(version)
+    expect(getModuleQuestionVersion).toHaveBeenCalledWith("Cardiology")
+    expect(getQuestionPage).not.toHaveBeenCalled()
+  })
+
+  it("rejects unauthenticated module version checks before querying metadata", async () => {
+    const { GET } = await import("@/app/api/questions/route")
+    const response = await GET(request("/api/questions?view=module-version&module=Cardiology"))
+    expect(response.status).toBe(401)
+    expect(getModuleQuestionVersion).not.toHaveBeenCalled()
   })
 
   it("rejects unauthenticated runtime projections before querying content", async () => {
