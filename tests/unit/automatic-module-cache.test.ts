@@ -3,10 +3,10 @@ import { createAutomaticModuleCache } from "@/lib/automatic-module-cache"
 import type { Question } from "@/lib/types"
 
 const questions = [{ id: "a", subject: "Anatomy" }, { id: "b", subject: "Pathology" }] as Question[]
-const content = { questions, updatedAt: "2026-10-10T00:00:00Z" }
+const content = { questions, updatedAt: "2026-10-10T00:00:00Z", moduleVersion: "v1" }
 const now = Date.parse("2026-10-10T12:00:00Z")
 function setup(saved: any = null) {
-  const deps = { read: vi.fn().mockResolvedValue(saved), fetch: vi.fn().mockResolvedValue(content), save: vi.fn().mockResolvedValue(undefined), online: vi.fn().mockReturnValue(true), now: () => now }
+  const deps = { read: vi.fn().mockResolvedValue(saved), version: vi.fn().mockResolvedValue({ version: "v1", updatedAt: content.updatedAt }), fetch: vi.fn().mockResolvedValue(content), save: vi.fn().mockResolvedValue(undefined), online: vi.fn().mockReturnValue(true), now: () => now }
   return { deps, cache: createAutomaticModuleCache(deps) }
 }
 
@@ -22,9 +22,18 @@ describe("automatic module downloads", () => {
   it("returns stored questions while an update remains pending", async () => {
     const saved = { ...content, downloadedAt: "2026-10-09T00:00:00Z" }
     const { cache, deps } = setup(saved)
+    deps.version.mockResolvedValue({ version: "v2", updatedAt: content.updatedAt })
     deps.fetch.mockReturnValue(new Promise(() => {}))
     expect(await cache.load("u", "Year")).toEqual(saved)
-    expect(deps.fetch).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(deps.fetch).toHaveBeenCalledTimes(1))
+  })
+  it("checks a stale unchanged download without fetching question pages", async () => {
+    const saved = { ...content, downloadedAt: "2026-10-09T00:00:00Z" }
+    const { cache, deps } = setup(saved)
+    expect(await cache.load("u", "Year")).toEqual(saved)
+    await cache.load("u", "Year")
+    expect(deps.version).toHaveBeenCalledTimes(1)
+    expect(deps.fetch).not.toHaveBeenCalled()
   })
   it("opens downloaded modules offline without a request", async () => {
     const { cache, deps } = setup({ ...content, downloadedAt: "2026-10-09T00:00:00Z" })

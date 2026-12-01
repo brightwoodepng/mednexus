@@ -1,5 +1,7 @@
 import "server-only"
 
+import { createHash } from "node:crypto"
+
 import { questionsDatabase } from "@/lib/questions-database"
 import { isSupportedSoloQuestion } from "@/lib/game-question-pool"
 import type { Question } from "@/lib/types"
@@ -393,6 +395,40 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
         }
       : question)
   return { questions, total: filtered.length, updatedAt: status.updatedAt }
+}
+
+export async function getModuleQuestionVersion(moduleName: string) {
+  if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
+    const { default: pool } = await import("@/lib/db")
+    const result = await pool.query<{ version: string; updated_at: Date | string | null }>(
+      `SELECT source.updated_at, md5(COALESCE((
+          SELECT string_agg(md5((item.value - 'createdAt' - 'updatedAt' - 'audit' - 'sourceMetadata')::text), '' ORDER BY item.ordinality)
+          FROM jsonb_array_elements(COALESCE(source.data, '[]'::jsonb))
+            WITH ORDINALITY AS item(value, ordinality)
+          WHERE COALESCE(NULLIF(item.value->>'module', ''), item.value->>'subject', '') = $1
+            AND (NULLIF(item.value->>'moduleStatus', '') IS NULL OR item.value->>'moduleStatus' = 'live')
+            AND (NULLIF(item.value->>'status', '') IS NULL OR item.value->>'status' = 'live')
+        ), '')) AS version
+        FROM mednexus_questions source WHERE source.id = 1`,
+      [moduleName],
+    )
+    const row = result.rows[0]
+    return {
+      version: row ? `pg:${row.version}` : null,
+      updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null,
+    }
+  }
+
+  const status = await getQuestionBankStatus()
+  const questions = (status.questions as Question[]).filter(question =>
+    (question.module?.trim() || question.subject) === moduleName
+    && (!question.moduleStatus || question.moduleStatus === "live")
+    && (!question.status || question.status === "live"),
+  )
+  return {
+    version: `${status.source}:${createHash("sha256").update(JSON.stringify(questions)).digest("hex")}`,
+    updatedAt: status.updatedAt,
+  }
 }
 
 export async function getQuestionBankMetadata() {
