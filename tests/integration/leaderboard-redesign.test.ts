@@ -7,18 +7,20 @@ const navigationPath = new URL("../../components/mednexus-app.tsx", import.meta.
 const stylesPath = new URL("../../app/globals.css", import.meta.url)
 
 describe("MCQ leaderboard redesign", () => {
-  it("offers monthly, season, and all-time rankings", async () => {
+  it("offers class and everyone rankings with weekly, monthly, and all-time periods", async () => {
     const [component, api] = await Promise.all([readFile(componentPath, "utf8"), readFile(apiPath, "utf8")])
     expect(component).toContain('{ id: "monthly", label: "Monthly"')
-    expect(component).toContain('{ id: "season", label: "Season"')
+    expect(component).toContain("Season standings")
+    expect(component).toContain(">My Class</button>")
+    expect(component).toContain(">Everyone</button>")
     expect(component).toContain('{ id: "alltime", label: "All-time"')
-    expect(component).not.toContain('{ id: "weekly", label: "Weekly"')
+    expect(component).toContain('{ id: "weekly", label: "Weekly"')
     expect(component).toContain('role="tablist"')
     expect(component).not.toContain('aria-label="Refresh rankings"')
     expect(component.match(/>Rankings<\/h1>/g)).toHaveLength(2)
     expect(component).toContain('hidden text-center md:block')
-    expect(api).toContain('type RankingTab = "season" | "monthly" | "alltime"')
-    expect(api).toContain("async function monthlyLeaderboard")
+    expect(api).toContain('type RankingTab = "season" | "weekly" | "monthly" | "alltime"')
+    expect(api).toContain("async function periodLeaderboard")
     expect(api).toContain("async function seasonLeaderboard")
     expect(api).toContain("async function allTimeLeaderboard")
   })

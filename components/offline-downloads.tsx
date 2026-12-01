@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { ChevronDown, CloudOff, Database, Download, HardDriveDownload, Layers3, MoreVertical, Share, Trash2, Wifi, X } from "lucide-react"
 import { useQuestions } from "@/contexts/questions-context"
 import { useApp } from "@/contexts/app-context"
-import { downloadTheorySet, offlineTheoryFetch } from "@/lib/offline-storage"
+import { academicOfflineOwner, downloadTheorySet, offlineTheoryFetch } from "@/lib/offline-storage"
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> }
 type InstallWindow = Window & { __mednexusInstallPrompt?: InstallPrompt }
@@ -102,7 +102,7 @@ export function OfflineDownloads() {
         setProgress({ done: ++done, total: totalGroups })
       }
       for (const group of latestTheoryGroups) {
-        for (const set of group.sets) await downloadTheorySet(user.uid, set.id, set.setLabel ?? set.name)
+        for (const set of group.sets) await downloadTheorySet(academicOfflineOwner(user.uid, user.classLevel), set.id, set.setLabel ?? set.name)
         setProgress({ done: ++done, total: totalGroups })
       }
       await refreshOfflinePacks()

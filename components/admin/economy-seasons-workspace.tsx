@@ -442,7 +442,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                 Monthly rewards
               </summary>
               <p className="text-sm text-muted-foreground">
-                Set eligibility and NP prizes for the active season.
+                Set eligibility and NP prizes for the school-wide monthly competition in the active season.
               </p>
               <Num
                 label="Minimum eligible questions"
@@ -462,7 +462,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                 Seasonal rewards
               </summary>
               <p className="text-sm text-muted-foreground">
-                Set the final ranking prizes paid when a season closes.
+                Set the school-wide ranking prizes paid when a season closes.
               </p>
               <div className="mt-4">
                 <RewardTable

@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
 import { NextResponse } from "next/server"
 import pool, { ensureGroupStudySchema } from "@/lib/db"
 import { isSupportedSoloQuestion } from "@/lib/game-question-pool"
@@ -35,7 +36,17 @@ function snapshot(question: Question): GroupStudyQuestionSnapshot {
   }
 }
 
-async function questionBank() {
+async function questionBank(academicLevel: string | null, moduleId?: string) {
+  if (academicLevel !== null) {
+    const result = await pool.query<{ question: Question }>(
+      `SELECT q.value AS question FROM mednexus_questions bank
+       CROSS JOIN LATERAL jsonb_array_elements(bank.data) q(value)
+       WHERE bank.id = 1 AND ${mcqAcademicAccess("q.value", "$1")}
+         AND ($2::text IS NULL OR COALESCE(NULLIF(BTRIM(q.value->>'module'), ''), BTRIM(q.value->>'subject')) = $2)`,
+      [academicLevel, moduleId ?? null],
+    )
+    return result.rows.map(row => row.question).filter(isSupportedSoloQuestion)
+  }
   const result = await pool.query<{ data: Question[] }>("SELECT data FROM mednexus_questions WHERE id=1")
   return (result.rows[0]?.data ?? []).filter(question => question.moduleStatus !== "offline" && question.status !== "offline" && isSupportedSoloQuestion(question))
 }
@@ -44,10 +55,11 @@ export async function GET(req: Request) {
   const auth = await requireAuthenticatedUser(req)
   if (!auth) return fail("Sign in or continue as a guest to use Group Study", 401, "AUTHENTICATION_REQUIRED")
   try {
+    const academicLevel = academicAccessEnabled() ? await learnerAcademicLevel(auth) : null
     if (new URL(req.url).searchParams.get("studyType") === "theory") {
-      return NextResponse.json({ canCreate: true, theoryOptions: await theoryGroupOptions() })
+      return NextResponse.json({ canCreate: true, theoryOptions: await theoryGroupOptions(academicLevel) })
     }
-    const questions = await questionBank()
+    const questions = await questionBank(academicLevel)
     const modules = new Map<string, Map<string, number>>()
     for (const question of questions) {
       const moduleId = question.module?.trim() || question.subject.trim()
@@ -73,6 +85,7 @@ export async function POST(req: Request) {
   const auth = await requireAuthenticatedUser(req)
   if (!auth) return fail("Sign in or continue as a guest to create Group Study", 401, "AUTHENTICATION_REQUIRED")
   try {
+    const academicLevel = academicAccessEnabled() ? await learnerAcademicLevel(auth) : null
     await ensureGroupStudySchema()
     const body = await req.json() as { studyType?: unknown; setId?: unknown; moduleId?: unknown; discipline?: unknown; questionCount?: unknown; timerSeconds?: unknown; navigationMode?: unknown }
     const studyType = body.studyType ?? "mcq"
@@ -80,7 +93,7 @@ export async function POST(req: Request) {
     const theory = studyType === "theory"
     if (theory && !await theoryGroupSchemaReady()) return fail("Theory Group Study is awaiting its database update. Existing MCQ rooms are available.", 503, "THEORY_SCHEMA_REQUIRED")
     if (theory && (typeof body.setId !== "string" || !body.setId)) return fail("Choose a theory set")
-    const theoryQuestions = theory ? await theoryGroupQuestions(body.setId as string) : []
+    const theoryQuestions = theory ? await theoryGroupQuestions(body.setId as string, academicLevel) : []
     const moduleId = theory ? theoryQuestions[0]?.moduleName ?? theoryQuestions[0]?.collectionTitle ?? "Theory" : typeof body.moduleId === "string" ? body.moduleId.trim() : ""
     const discipline = theory ? theoryQuestions[0]?.disciplineName ?? "" : typeof body.discipline === "string" ? body.discipline.trim() : ""
     const questionCount = Number(body.questionCount)
@@ -91,7 +104,7 @@ export async function POST(req: Request) {
     if (!isGroupStudyNavigationMode(navigationMode)) return fail("Choose a valid navigation mode")
     if (theory && navigationMode === "answer_ahead") return fail("Theory rooms do not use answer-ahead mode")
 
-    const available = theory ? theoryQuestions.map(theoryGroupSnapshot) : (await questionBank()).filter(question => {
+    const available = theory ? theoryQuestions.map(theoryGroupSnapshot) : (await questionBank(academicLevel, moduleId)).filter(question => {
       const questionModule = question.module?.trim() || question.subject.trim()
       return questionModule === moduleId && (!discipline || question.subject.trim() === discipline)
     }).map(snapshot)
@@ -131,6 +144,9 @@ export async function POST(req: Request) {
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'lobby','lobby',NOW()+($9||' minutes')::interval${theory ? ",$10" : ""})`,
         [roomId, pin, auth.uid, moduleId, discipline || null, groupStudyNavigationModeToStorage(navigationMode), questionCount, timerSeconds, GROUP_STUDY_RECONNECT_MINUTES, ...(theory ? [studyType] : [])],
       )
+      if (academicLevel !== null) {
+        await client.query("UPDATE mednexus_group_study_rooms SET academic_level = $1 WHERE id = $2", [academicLevel, roomId])
+      }
       for (let position = 0; position < selected.length; position++) {
         const question = selected[position]
         await client.query(

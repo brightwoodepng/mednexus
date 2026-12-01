@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
 import { NextResponse } from "next/server"
 import pool from "@/lib/db"
 import type { Question } from "@/lib/types"
@@ -32,12 +33,14 @@ export async function POST(req: Request) {
     const ids = body.questionIds as string[]
     if (new Set(ids).size !== ids.length) return fail("INVALID_QUESTION_SELECTION", "Question selection contains duplicate IDs", 400)
 
+    const academicLevel = academicAccessEnabled() ? await learnerAcademicLevel(auth) : null
     const selectedRows = await pool.query<{ question: Question }>(
       `SELECT question.value AS question
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb)) question(value)
-       WHERE source.id=1 AND question.value->>'id'=ANY($1::text[])`,
-      [ids],
+       WHERE source.id=1 AND question.value->>'id'=ANY($1::text[])
+         AND ${mcqAcademicAccess('question.value', '$2')}`,
+      [ids, academicLevel],
     )
     const byId = new Map(selectedRows.rows.map(({ question }) => [question.id, question]))
     const selected = ids.map(id => byId.get(id))
@@ -62,9 +65,9 @@ export async function POST(req: Request) {
     const host = { id: auth.uid, name: body.hostName.trim().slice(0, 24), score: 0, streak: 0, answer: null,
       answeredAt: null, isHost: true, status: "active", ...(isWagerLike ? { balance: startingBalance, wagerAmount: null, isSpectator: false } : {}), ...cosmetics }
     await pool.query(
-      `INSERT INTO mednexus_game_rooms (pin, mode, host_id, host_name, question_pool, current_qi, phase, players, phase_started_at)
-       VALUES ($1, $2, $3, $4, $5, 0, 'lobby', $6, NOW())`,
-      [pin, body.mode, auth.uid, host.name, JSON.stringify(questions), JSON.stringify([host])],
+      `INSERT INTO mednexus_game_rooms (pin, mode, host_id, host_name, question_pool, current_qi, phase, players, phase_started_at${academicLevel !== null ? ", academic_level" : ""})
+       VALUES ($1, $2, $3, $4, $5, 0, 'lobby', $6, NOW()${academicLevel !== null ? ", $7" : ""})`,
+      [pin, body.mode, auth.uid, host.name, JSON.stringify(questions), JSON.stringify([host]), ...(academicLevel !== null ? [academicLevel] : [])],
     )
     return NextResponse.json({ pin, playerId: auth.uid }, { status: 201 })
   } catch (error) {

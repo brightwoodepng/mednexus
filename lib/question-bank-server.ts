@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 
 import { questionsDatabase } from "@/lib/questions-database"
 import { isSupportedSoloQuestion } from "@/lib/game-question-pool"
+import { mcqAcademicAccess } from "@/lib/content-academic-levels"
 import type { Question } from "@/lib/types"
 
 export type QuestionBankSource = "postgres" | "firestore" | "static"
@@ -81,7 +82,7 @@ export type QuestionCatalog = {
 }
 
 /** Restore a previously selected pool without reading unrelated questions. */
-export async function getQuestionsByIds(ids: string[], gameOnly = false): Promise<Question[]> {
+export async function getQuestionsByIds(ids: string[], gameOnly = false, academicLevel: string | null = null): Promise<Question[]> {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
     const result = await pool.query<{ question: Question }>(
@@ -99,11 +100,13 @@ export async function getQuestionsByIds(ids: string[], gameOnly = false): Promis
             AND jsonb_array_length(item.value->'options') >= 2
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(item.value->'options') option WHERE option->>'id' = item.value->>'correctAnswer')
           ))
+          AND ${mcqAcademicAccess('item.value', '$3')}
         ORDER BY requested.position`,
-      [ids, gameOnly],
+      [ids, gameOnly, academicLevel],
     )
     return result.rows.map(row => row.question)
   }
+  if (academicLevel !== null) return []
   const byId = new Map(questionsDatabase
     .filter(question => !gameOnly || isSupportedSoloQuestion(question))
     .map(question => [question.id, question]))
@@ -111,7 +114,7 @@ export async function getQuestionsByIds(ids: string[], gameOnly = false): Promis
 }
 
 /** Aggregate learner-visible navigation data without transferring question content. */
-export async function getQuestionCatalog(): Promise<QuestionCatalog> {
+export async function getQuestionCatalog(academicLevel: string | null = null): Promise<QuestionCatalog> {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
     const result = await pool.query<{ module_name: string; discipline_name: string; topic_name: string; count: number; updated_at: Date | string | null }>(
@@ -124,10 +127,11 @@ export async function getQuestionCatalog(): Promise<QuestionCatalog> {
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb)) item(value)
        WHERE source.id = 1
+         AND ${mcqAcademicAccess('item.value', '$1')}
          AND (NULLIF(item.value->>'moduleStatus', '') IS NULL OR item.value->>'moduleStatus' = 'live')
          AND (NULLIF(item.value->>'status', '') IS NULL OR item.value->>'status' = 'live')
        GROUP BY module_name, discipline_name, topic_name
-       ORDER BY module_name, discipline_name, topic_name`,
+       ORDER BY module_name, discipline_name, topic_name`, [academicLevel],
     )
     return catalogFromCounts(result.rows.map(row => ({
       module: row.module_name,
@@ -137,6 +141,7 @@ export async function getQuestionCatalog(): Promise<QuestionCatalog> {
     })), result.rows[0]?.updated_at ? new Date(result.rows[0].updated_at).toISOString() : null)
   }
 
+  if (academicLevel !== null) return buildQuestionCatalog([])
   // Learner startup must never read the monolithic Firestore bank. Imports and
   // mutations maintain this compact aggregate beside it.
   if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
@@ -149,7 +154,7 @@ export async function getQuestionCatalog(): Promise<QuestionCatalog> {
 }
 
 /** Compact navigation counts limited to questions supported by game modes. */
-export async function getGameQuestionCatalog(): Promise<QuestionCatalog> {
+export async function getGameQuestionCatalog(academicLevel: string | null = null): Promise<QuestionCatalog> {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
     const result = await pool.query<{ module_name: string; discipline_name: string; topic_name: string; count: number; updated_at: Date | string | null }>(
@@ -162,6 +167,7 @@ export async function getGameQuestionCatalog(): Promise<QuestionCatalog> {
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb)) item(value)
        WHERE source.id = 1
+         AND ${mcqAcademicAccess('item.value', '$1')}
          AND (NULLIF(item.value->>'moduleStatus', '') IS NULL OR item.value->>'moduleStatus' = 'live')
          AND (NULLIF(item.value->>'status', '') IS NULL OR item.value->>'status' = 'live')
          AND (NULLIF(item.value->>'questionType', '') IS NULL OR item.value->>'questionType' = 'STANDARD_MCQ')
@@ -174,7 +180,7 @@ export async function getGameQuestionCatalog(): Promise<QuestionCatalog> {
            WHERE option->>'id' = item.value->>'correctAnswer'
          )
        GROUP BY module_name, discipline_name, topic_name
-       ORDER BY module_name, discipline_name, topic_name`,
+       ORDER BY module_name, discipline_name, topic_name`, [academicLevel],
     )
     return catalogFromCounts(result.rows.map(row => ({
       module: row.module_name,
@@ -184,6 +190,7 @@ export async function getGameQuestionCatalog(): Promise<QuestionCatalog> {
     })), result.rows[0]?.updated_at ? new Date(result.rows[0].updated_at).toISOString() : null)
   }
 
+  if (academicLevel !== null) return buildQuestionCatalog([])
   return buildQuestionCatalog(questionsDatabase.filter(isSupportedSoloQuestion))
 }
 
@@ -191,6 +198,7 @@ export async function getRandomGameQuestions(options: {
   quantity: number
   moduleName?: string
   discipline?: string
+  academicLevel?: string | null
 }): Promise<QuestionPage> {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
@@ -200,6 +208,7 @@ export async function getRandomGameQuestions(options: {
          FROM mednexus_questions source
          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb)) item(value)
          WHERE source.id = 1
+           AND ${mcqAcademicAccess('item.value', '$4')}
            AND ($1 = '' OR COALESCE(NULLIF(BTRIM(item.value->>'module'), ''), item.value->>'subject', '') = $1)
            AND ($2 = '' OR COALESCE(item.value->>'subject', '') = $2)
            AND (NULLIF(item.value->>'moduleStatus', '') IS NULL OR item.value->>'moduleStatus' = 'live')
@@ -225,7 +234,7 @@ export async function getRandomGameQuestions(options: {
        FROM counted
        ORDER BY random()
        LIMIT $3`,
-      [options.moduleName ?? "", options.discipline ?? "", options.quantity],
+      [options.moduleName ?? "", options.discipline ?? "", options.quantity, options.academicLevel ?? null],
     )
     return {
       questions: result.rows.map(row => row.question),
@@ -234,6 +243,7 @@ export async function getRandomGameQuestions(options: {
     }
   }
 
+  if (options.academicLevel != null) return { questions: [], total: 0, updatedAt: null }
   const eligible = questionsDatabase.filter(question =>
     isSupportedSoloQuestion(question)
     && (!options.moduleName || (question.module?.trim() || question.subject) === options.moduleName)
@@ -290,6 +300,7 @@ type QuestionPageOptions = {
   topic?: string
   search?: string
   publicProjection?: boolean
+  academicLevel?: string | null
 }
 
 /**
@@ -311,6 +322,7 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb))
           WITH ORDINALITY AS item(value, ordinality)
         WHERE source.id = 1
+          AND ${mcqAcademicAccess('item.value', '$8')}
           AND ($1 = '' OR COALESCE(NULLIF(item.value->>'module', ''), item.value->>'subject', '') = $1)
           AND ($2 = '' OR COALESCE(item.value->>'subject', '') = $2)
           AND ($7 = '' OR COALESCE(NULLIF(BTRIM(item.value->>'topic'), ''), NULLIF(BTRIM(item.value->'tags'->>0), ''), 'General') = $7)
@@ -355,6 +367,7 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
         options.offset,
         Boolean(options.publicProjection),
         options.topic ?? "",
+        options.academicLevel ?? null,
       ],
     )
     return {
@@ -366,6 +379,7 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
     }
   }
 
+  if (options.academicLevel != null) return { questions: [], total: 0, updatedAt: null }
   const status = await getQuestionBankStatus()
   const search = options.search?.toLowerCase() ?? ""
   const filtered = (status.questions as Question[]).filter(question => {
@@ -397,7 +411,7 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
   return { questions, total: filtered.length, updatedAt: status.updatedAt }
 }
 
-export async function getModuleQuestionVersion(moduleName: string) {
+export async function getModuleQuestionVersion(moduleName: string, academicLevel: string | null = null) {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
     const result = await pool.query<{ version: string; updated_at: Date | string | null }>(
@@ -409,8 +423,9 @@ export async function getModuleQuestionVersion(moduleName: string) {
             AND (NULLIF(item.value->>'moduleStatus', '') IS NULL OR item.value->>'moduleStatus' = 'live')
             AND (NULLIF(item.value->>'status', '') IS NULL OR item.value->>'status' = 'live')
         ), '')) AS version
-        FROM mednexus_questions source WHERE source.id = 1`,
-      [moduleName],
+        FROM mednexus_questions source WHERE source.id = 1
+          AND ${mcqAcademicAccess("jsonb_build_object('module', $1::text)", '$2')}`,
+      [moduleName, academicLevel],
     )
     const row = result.rows[0]
     return {
@@ -419,6 +434,7 @@ export async function getModuleQuestionVersion(moduleName: string) {
     }
   }
 
+  if (academicLevel !== null) return { version: null, updatedAt: null }
   const status = await getQuestionBankStatus()
   const questions = (status.questions as Question[]).filter(question =>
     (question.module?.trim() || question.subject) === moduleName

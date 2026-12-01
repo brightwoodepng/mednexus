@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server"
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
+import { requireAuthenticatedUser } from "@/lib/request-auth"
 import { measuredJson } from "@/lib/api-efficiency"
 
 export const dynamic = "force-dynamic"
 
-export async function GET() {
+export async function GET(req: Request) {
   const queryStartedAt = performance.now()
   try {
+    const scoped = academicAccessEnabled()
+    const auth = scoped ? await requireAuthenticatedUser(req) : null
+    if (scoped && !auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     const { default: pool } = await import("@/lib/db")
     const result = await pool.query<{
       module: string
@@ -19,9 +24,9 @@ export async function GET() {
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb))
          AS question(value)
-       WHERE source.id = 1
+       WHERE source.id = 1 AND ${mcqAcademicAccess('question.value', '$1')}
        GROUP BY 1, 2
-       ORDER BY 1, 2`,
+       ORDER BY 1, 2`, [scoped ? await learnerAcademicLevel(auth) : null],
     )
     const modules = new Map<string, Array<{ name: string; questionCount: number }>>()
     for (const row of result.rows) {
@@ -42,7 +47,7 @@ export async function GET() {
       rowCount: result.rows.length,
       payload,
     })
-    response.headers.set("Cache-Control", "public, s-maxage=300, stale-while-revalidate=3600")
+    response.headers.set("Cache-Control", scoped ? "private, no-store" : "public, s-maxage=300, stale-while-revalidate=3600")
     return response
   } catch (error) {
     console.error("[questions/taxonomy GET]", error)

@@ -21,7 +21,7 @@ import {
 
 // Invalidate the local cache so modules.ts picks up fresh questions
 import { saveActiveQuestions } from "@/lib/custom-questions"
-import { deleteOfflinePack, listOfflinePacks, loadMcqPack, mcqPackId, saveMcqPack, type OfflinePack } from "@/lib/offline-storage"
+import { academicOfflineOwner, deleteOfflinePack, listOfflinePacks, loadMcqPack, mcqPackId, saveMcqPack, type OfflinePack } from "@/lib/offline-storage"
 import { createAutomaticModuleCache } from "@/lib/automatic-module-cache"
 
 const QUESTION_PAGE_SIZE = 25
@@ -255,7 +255,8 @@ async function appendToDb(questions: Question[]): Promise<{ ok: boolean; error?:
 
 export function QuestionsProvider({ children }: { children: ReactNode }) {
   const { user, authReady } = useApp()
-  const userId = user?.uid
+  const userId = user?.uid ? academicOfflineOwner(user.uid, user.classLevel) : undefined
+  const catalogKey = userId ? `${CATALOG_CACHE_KEY}:${userId}` : CATALOG_CACHE_KEY
   const [questions, setQuestions] = useState<Question[]>([])
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -343,7 +344,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
       setQuestionCount(totalCount)
       setLastUpdated(data.updatedAt ? new Date(data.updatedAt) : null)
       try {
-        localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify({ modules, totalCount, updatedAt: data.updatedAt ?? null }))
+        localStorage.setItem(catalogKey, JSON.stringify({ modules, totalCount, updatedAt: data.updatedAt ?? null }))
       } catch {
         // Storage can be unavailable in private browsing; the live response still works.
       }
@@ -356,7 +357,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
         setCatalogLoading(false)
       }
     }
-  }, [])
+  }, [catalogKey])
 
   const reloadGameCatalog = useCallback(async () => {
     setGameCatalogLoading(true)
@@ -405,7 +406,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
       return
     }
     try {
-      const cached = JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY) ?? "null") as {
+      const cached = JSON.parse(localStorage.getItem(catalogKey) ?? "null") as {
         modules?: QuestionCatalogModule[]
         totalCount?: number
         updatedAt?: string | null
@@ -416,10 +417,10 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
         setLastUpdated(cached.updatedAt ? new Date(cached.updatedAt) : null)
       }
     } catch {
-      localStorage.removeItem(CATALOG_CACHE_KEY)
+      localStorage.removeItem(catalogKey)
     }
     void reloadCatalog()
-  }, [authReady, reloadCatalog, userId])
+  }, [authReady, catalogKey, reloadCatalog, userId])
 
   const loadQuestionSet = useCallback(async (filter: QuestionSetFilter) => {
     questionSetRequest.current?.abort()

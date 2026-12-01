@@ -5,13 +5,14 @@ import { useCallback, useEffect, useState } from "react"
 import { CheckSquare, Download, FileJson, History, Import, Loader2, RotateCcw, Trash2, X } from "lucide-react"
 import { UniversalImporter } from "@/components/universal-importer"
 import { TheoryBulkImporter } from "@/components/theory-bulk-importer"
+import { AcademicLevelSelect, ContentAcademicLevels } from "@/components/admin/content-academic-levels"
 import type { Question } from "@/lib/types"
 import type { TheoryCollectionKind } from "@/lib/theory-import"
 
 type Job = { id: string; bank: "mcq" | "theory"; sourceName: string; status: string; totalCount: number; validCount: number; errorCount: number; createdAt: string; committedAt: string | null }
 
 export function ContentWorkspace() {
-  const [tab, setTab] = useState<"import" | "export" | "history">("import")
+  const [tab, setTab] = useState<"import" | "export" | "history" | "levels">("import")
   const [jobs, setJobs] = useState<Job[]>([])
   const [loading, setLoading] = useState(true)
   const [review, setReview] = useState<{ id: string; bank: string; sourceName: string; drafts: Array<Record<string, unknown>>; errors: Array<{ index: number; message: string }> } | null>(null)
@@ -20,6 +21,7 @@ export function ContentWorkspace() {
   const [total, setTotal] = useState(0)
   const [importer, setImporter] = useState<"mcq" | "theory" | null>(null)
   const [theoryKind, setTheoryKind] = useState<TheoryCollectionKind | null>(null)
+  const [mcqLevel, setMcqLevel] = useState("")
   const [message, setMessage] = useState("")
   const load = useCallback(async () => { setLoading(true); const response = await fetch(`/api/admin/content/imports?page=${page}&pageSize=20`); const body = await response.json(); if (response.ok) { setJobs(body.jobs ?? []); setTotal(body.pagination?.total ?? 0) } setLoading(false) }, [page])
   useEffect(() => { load() }, [load])
@@ -42,16 +44,17 @@ export function ContentWorkspace() {
     setReview(null); await load()
   }
   async function stageMcqImport(questions: Question[]) {
-    const response = await fetch("/api/admin/content/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bank: "mcq", sourceName: "MCQ universal importer", drafts: questions }) })
+    const response = await fetch("/api/admin/content/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bank: "mcq", sourceName: "MCQ universal importer", classLevel: mcqLevel, drafts: questions }) })
     const body = await response.json().catch(() => ({}))
     if (!response.ok) { setMessage(body.error || "Unable to save MCQ drafts."); return }
     setImporter(null); setTab("history"); setMessage(`${Number(body.imported ?? 0)} MCQs saved directly to drafts.${body.errorCount ? ` ${body.errorCount} duplicate or invalid records skipped.` : ""}`); await load()
   }
   return <div className="space-y-5">
     <div><p className="text-sm font-semibold tracking-wide text-primary">CONTENT MANAGEMENT</p><h1 className="mt-2 text-3xl font-bold">Imports &amp; Exports</h1><p className="mt-2 text-sm text-muted-foreground">Import questions directly into drafts, export records, and track import history.</p></div>
-    <div className="inline-flex rounded-xl bg-muted p-1">{(["import", "export", "history"] as const).map((item) => <button key={item} onClick={() => setTab(item)} className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold capitalize ${tab === item ? "bg-card shadow-sm" : "text-muted-foreground"}`}>{item === "import" ? <Import size={15} /> : item === "export" ? <Download size={15} /> : <History size={15} />}{item}</button>)}</div>
+    <div className="inline-flex rounded-xl bg-muted p-1">{(["import", "export", "history", "levels"] as const).map((item) => <button key={item} onClick={() => setTab(item)} className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold capitalize ${tab === item ? "bg-card shadow-sm" : "text-muted-foreground"}`}>{item === "import" ? <Import size={15} /> : item === "export" ? <Download size={15} /> : <History size={15} />}{item === "levels" ? "Academic Levels" : item}</button>)}</div>
+    {tab === "levels" && <ContentAcademicLevels />}
     {tab === "import" && <div className="grid gap-4 md:grid-cols-2">
-      <section className="rounded-xl border border-border bg-card p-5"><span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-teal-500/10 text-teal-600"><FileJson /></span><h2 className="mt-4 font-semibold">MCQ Import</h2><p className="mt-1 text-sm text-muted-foreground">PDF, DOCX, JSON, text, or Markdown. Successful imports go straight to MCQ Bank drafts.</p><button onClick={() => { setMessage(""); setImporter("mcq") }} className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Open MCQ Importer</button></section>
+      <section className="rounded-xl border border-border bg-card p-5"><span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-teal-500/10 text-teal-600"><FileJson /></span><h2 className="mt-4 font-semibold">MCQ Import</h2><p className="mt-1 text-sm text-muted-foreground">PDF, DOCX, JSON, text, or Markdown. Successful imports go straight to MCQ Bank drafts.</p><div className="mt-4"><AcademicLevelSelect value={mcqLevel} onChange={setMcqLevel} /></div><button disabled={!mcqLevel} onClick={() => { setMessage(""); setImporter("mcq") }} className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Open MCQ Importer</button></section>
       <section className="rounded-xl border border-border bg-card p-5"><span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600"><FileJson /></span><h2 className="mt-4 font-semibold">Theory Import</h2><p className="mt-1 text-sm text-muted-foreground">Bulk End-of-Module or End-of-Year questions with automatic set allocation.</p><button onClick={() => { setMessage(""); setTheoryKind(null); setImporter("theory") }} className="mt-5 inline-flex min-h-10 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Open Theory Importer</button></section>
     </div>}
     {message && <div role="status" className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm">{message}</div>}

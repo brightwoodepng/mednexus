@@ -58,6 +58,11 @@ async function cacheMediaAssets(records: unknown[]) {
   }
 }
 
+export function academicOfflineOwner(uid: string, classLevel?: string) {
+  if (process.env.NEXT_PUBLIC_MEDNEXUS_ACADEMIC_ACCESS !== "true") return uid
+  return JSON.stringify([uid, classLevel ?? ""])
+}
+
 export function mcqPackId(ownerId: string, module: string) {
   return `mcq:${ownerId}:${module}`
 }
@@ -118,26 +123,27 @@ export async function downloadTheorySet(ownerId: string, setId: string, title?: 
 }
 
 function currentOwnerId() {
-  return typeof localStorage === "undefined" ? "anonymous" : localStorage.getItem("mednexus-uid") ?? "anonymous"
+  if (typeof localStorage === "undefined") return "anonymous"
+  return academicOfflineOwner(localStorage.getItem("mednexus-uid") ?? "anonymous",
+    localStorage.getItem("mednexus-class-level") ?? undefined)
 }
 
-export async function cacheTheoryResponse(url: string, payload: unknown) {
+export async function cacheTheoryResponse(url: string, payload: unknown, ownerId = currentOwnerId()) {
   const db = await openOfflineDb()
-  const ownerId = currentOwnerId()
   await requestResult(db.transaction(THEORY, "readwrite").objectStore(THEORY).put({ id: `${ownerId}:${url}`, ownerId, url, payload, cachedAt: new Date().toISOString() }))
   db.close()
 }
 
-export async function loadTheoryResponse<T>(url: string): Promise<T | null> {
+export async function loadTheoryResponse<T>(url: string, ownerId = currentOwnerId()): Promise<T | null> {
   const db = await openOfflineDb()
-  const result = await requestResult(db.transaction(THEORY).objectStore(THEORY).get(`${currentOwnerId()}:${url}`)) as { payload: T } | undefined
+  const result = await requestResult(db.transaction(THEORY).objectStore(THEORY).get(`${ownerId}:${url}`)) as { payload: T } | undefined
   db.close()
   return result?.payload ?? null
 }
 
 export async function queueTheoryMutation(url: string, init: RequestInit) {
   const db = await openOfflineDb()
-  const ownerId = currentOwnerId()
+  const ownerId = typeof localStorage === "undefined" ? "anonymous" : localStorage.getItem("mednexus-uid") ?? "anonymous"
   const item = { id: crypto.randomUUID(), ownerId, url, method: init.method ?? "POST", headers: init.headers ?? {}, body: init.body ?? null, createdAt: new Date().toISOString() }
   await requestResult(db.transaction(OUTBOX, "readwrite").objectStore(OUTBOX).put(item))
   db.close()
@@ -148,7 +154,8 @@ export async function flushOfflineOutbox() {
   const db = await openOfflineDb()
   const all = await requestResult(db.transaction(OUTBOX).objectStore(OUTBOX).getAll()) as Array<{ id: string; ownerId: string; url: string; method: string; headers: HeadersInit; body: BodyInit | null }>
   let sent = 0
-  for (const item of all.filter(entry => entry.ownerId === currentOwnerId())) {
+  const ownerId = typeof localStorage === "undefined" ? "anonymous" : localStorage.getItem("mednexus-uid") ?? "anonymous"
+  for (const item of all.filter(entry => entry.ownerId === ownerId)) {
     try {
       const response = await fetch(item.url, { method: item.method, headers: item.headers, body: item.body })
       if (response.ok) {
@@ -164,17 +171,21 @@ export async function flushOfflineOutbox() {
 export async function offlineTheoryFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const method = init?.method?.toUpperCase() ?? "GET"
   if (method === "GET") {
+    const owner = currentOwnerId()
+    let response: Response
     try {
-      const response = await fetch(url, { cache: "no-store", ...init })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.error ?? "Something went wrong.")
-      await cacheTheoryResponse(url, data)
-      return data as T
+      response = await fetch(url, { cache: "no-store", ...init })
     } catch (error) {
-      const cached = await loadTheoryResponse<T>(url)
-      if (cached !== null) return cached
+      if (init?.signal?.aborted) throw error
+      const cached = await loadTheoryResponse<T>(url, owner).catch(() => null)
+      if (cached !== null && currentOwnerId() === owner) return cached
       throw error
     }
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data.error ?? "Something went wrong.")
+    if (currentOwnerId() !== owner) throw new Error("Your study session changed. Open the page again.")
+    await cacheTheoryResponse(url, data, owner).catch(() => {})
+    return data as T
   }
   try {
     const response = await fetch(url, init)

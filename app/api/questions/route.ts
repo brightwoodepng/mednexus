@@ -11,6 +11,7 @@ import {
   getQuestionsByIds,
   getRandomGameQuestions,
 } from "@/lib/question-bank-server"
+import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { requireAuthenticatedUser } from "@/lib/request-auth"
 
 export const maxDuration = 120
@@ -39,14 +40,16 @@ function noStore(response: NextResponse) {
 export async function GET(req: NextRequest) {
   const queryStartedAt = performance.now()
   try {
+    const scoped = academicAccessEnabled()
     if (req.nextUrl.searchParams.get("view") === "catalog") {
       const authStartedAt = performance.now()
-      if (!await requireAuthenticatedUser(req)) {
+      const auth = await requireAuthenticatedUser(req)
+      if (!auth) {
         return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
       }
       const authDuration = performance.now() - authStartedAt
       const databaseStartedAt = performance.now()
-      const catalog = await getQuestionCatalog()
+      const catalog = await getQuestionCatalog(scoped ? await learnerAcademicLevel(auth) : null)
       const response = measuredJson({
         route: "GET /api/questions?view=catalog",
         queryStartedAt: databaseStartedAt,
@@ -61,12 +64,13 @@ export async function GET(req: NextRequest) {
 
     if (req.nextUrl.searchParams.get("view") === "game-catalog") {
       const authStartedAt = performance.now()
-      if (!await requireAuthenticatedUser(req)) {
+      const auth = await requireAuthenticatedUser(req)
+      if (!auth) {
         return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
       }
       const authDuration = performance.now() - authStartedAt
       const databaseStartedAt = performance.now()
-      const catalog = await getGameQuestionCatalog()
+      const catalog = await getGameQuestionCatalog(scoped ? await learnerAcademicLevel(auth) : null)
       const response = measuredJson({
         route: "GET /api/questions?view=game-catalog",
         queryStartedAt: databaseStartedAt,
@@ -81,7 +85,8 @@ export async function GET(req: NextRequest) {
 
     if (req.nextUrl.searchParams.get("view") === "game") {
       const authStartedAt = performance.now()
-      if (!await requireAuthenticatedUser(req)) {
+      const auth = await requireAuthenticatedUser(req)
+      if (!auth) {
         return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
       }
       const authDuration = performance.now() - authStartedAt
@@ -90,6 +95,7 @@ export async function GET(req: NextRequest) {
       const databaseStartedAt = performance.now()
       const selection = await getRandomGameQuestions({
         quantity,
+        ...(scoped ? { academicLevel: await learnerAcademicLevel(auth) } : {}),
         moduleName: req.nextUrl.searchParams.get("module")?.trim() || undefined,
         discipline: req.nextUrl.searchParams.get("discipline")?.trim() || undefined,
       })
@@ -106,13 +112,14 @@ export async function GET(req: NextRequest) {
     }
 
     if (req.nextUrl.searchParams.get("view") === "module-version") {
-      if (!await requireAuthenticatedUser(req)) {
+      const auth = await requireAuthenticatedUser(req)
+      if (!auth) {
         return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
       }
       const moduleName = req.nextUrl.searchParams.get("module")?.trim()
       if (!moduleName) return noStore(NextResponse.json({ error: "Module is required" }, { status: 400 }))
       const databaseStartedAt = performance.now()
-      const version = await getModuleQuestionVersion(moduleName)
+      const version = await (scoped ? getModuleQuestionVersion(moduleName, await learnerAcademicLevel(auth)) : getModuleQuestionVersion(moduleName))
       return noStore(measuredJson({
         route: "GET /api/questions?view=module-version",
         queryStartedAt: databaseStartedAt,
@@ -122,6 +129,12 @@ export async function GET(req: NextRequest) {
     }
 
     if (req.nextUrl.searchParams.get("view") === "meta") {
+      if (scoped) {
+        const auth = await requireAuthenticatedUser(req)
+        if (!auth) return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
+        const { totalCount: count, updatedAt } = await getQuestionCatalog(await learnerAcademicLevel(auth))
+        return noStore(NextResponse.json({ count, updatedAt }))
+      }
       const metadata = await getQuestionBankMetadata()
       const response = measuredJson({
         route: "GET /api/questions?view=meta",
@@ -138,7 +151,8 @@ export async function GET(req: NextRequest) {
     })
     const runtime = req.nextUrl.searchParams.get("view") === "runtime"
     const authStartedAt = performance.now()
-    if (runtime && !await requireAuthenticatedUser(req)) {
+    const auth = runtime || scoped ? await requireAuthenticatedUser(req) : null
+    if ((runtime || scoped) && !auth) {
       return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
     }
     const authDuration = runtime ? performance.now() - authStartedAt : undefined
@@ -152,6 +166,7 @@ export async function GET(req: NextRequest) {
       topic: req.nextUrl.searchParams.get("topic")?.trim() || undefined,
       search: req.nextUrl.searchParams.get("q")?.trim().slice(0, 200) || undefined,
       publicProjection,
+      ...(scoped ? { academicLevel: await learnerAcademicLevel(auth) } : {}),
     })
     const payload = {
       questions: result.questions,
@@ -183,7 +198,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const authStartedAt = performance.now()
-  if (!await requireAuthenticatedUser(req)) {
+  const auth = await requireAuthenticatedUser(req)
+  if (!auth) {
     return noStore(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
   }
   try {
@@ -198,7 +214,9 @@ export async function POST(req: NextRequest) {
       return noStore(NextResponse.json({ error: "questionIds must not contain duplicates" }, { status: 400 }))
     }
     const databaseStartedAt = performance.now()
-    const questions = await getQuestionsByIds(ids, body.gameOnly === true)
+    const questions = academicAccessEnabled()
+      ? await getQuestionsByIds(ids, body.gameOnly === true, await learnerAcademicLevel(auth))
+      : await getQuestionsByIds(ids, body.gameOnly === true)
     if (questions.length !== ids.length) {
       return noStore(NextResponse.json({ error: "One or more saved questions are unavailable" }, { status: 409 }))
     }

@@ -1,3 +1,5 @@
+import { assignImportedGroup, ContentLevelConflict } from "@/lib/content-academic-levels"
+import { isValidLevel, type AnyClassLevel } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import type { PoolClient } from "pg"
 import { requireAdminPermission, unauthorized } from "@/lib/request-auth"
@@ -95,7 +97,7 @@ async function findOrCreateDiscipline(client: PoolClient, collectionId: string, 
   return id
 }
 
-async function commitItems(client: PoolClient, items: TheoryImportItem[]) {
+async function commitItems(client: PoolClient, items: TheoryImportItem[], classLevel: AnyClassLevel) {
   let created = 0
   let updated = 0
   let skipped = 0
@@ -148,6 +150,10 @@ async function commitItems(client: PoolClient, items: TheoryImportItem[]) {
     const collectionId = await findOrCreateCollection(client, item)
     const moduleId = await findOrCreateModule(client, collectionId, item.moduleName)
     const disciplineId = await findOrCreateDiscipline(client, collectionId, item.disciplineName)
+    const groupId = item.collectionKind === "end_of_module" ? moduleId : disciplineId
+    if (groupId) {
+      await assignImportedGroup(client, item.collectionKind === "end_of_module" ? "theory_module" : "theory_year_discipline", groupId, classLevel)
+    }
     if (moduleId && disciplineId) {
       await client.query(`INSERT INTO mednexus_theory_module_disciplines (module_id,discipline_id)
         VALUES ($1,$2) ON CONFLICT (module_id,discipline_id) DO NOTHING`, [moduleId, disciplineId])
@@ -202,6 +208,7 @@ export async function POST(request: NextRequest) {
   if (!auth) return unauthorized()
   try {
     const body = await request.json() as {
+      classLevel?: unknown
       action?: string
       text?: string
       images?: TheoryImportImage[]
@@ -237,11 +244,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "commit") {
+      if (!isValidLevel(body.classLevel)) return NextResponse.json({ error: "Choose a valid academic level." }, { status: 400 })
+      const classLevel = body.classLevel
       const validation = normalizeTheoryImport(body.items, [], collectionKind)
       if (!validation.items.length) return NextResponse.json({ error: validation.errors[0]?.message ?? "No valid questions to import." }, { status: 400 })
       const pool = await theoryPool()
       const summary = await withTransaction(pool, async client => {
-        const result = await commitItems(client, validation.items.slice(0, 500))
+        const result = await commitItems(client, validation.items.slice(0, 500), classLevel)
         await auditTheory(client, auth.uid, "bulk_import", "question", null, result)
         return result
       })
@@ -250,6 +259,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "Unknown Theory import action." }, { status: 400 })
   } catch (error) {
+    if (error instanceof ContentLevelConflict) return NextResponse.json({ error: error.message }, { status: 409 })
     console.error("[admin theory import]", error)
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to process Theory import." }, { status: 400 })
   }

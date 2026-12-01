@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, theoryLearnerQuery } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import { geminiAvailable, transcribeTheoryAudioWithGemini } from "@/lib/gemini"
 import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
@@ -23,6 +24,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireRegisteredUser(request)
   if (!auth) return unauthorized()
   const pool = await theoryPool()
+  const read = theoryLearnerQuery(pool, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
   let quotaUsed = 0
   let outcome = "failed"
   let auditAction: TheoryAiAuditAction = "transcribe_note"
@@ -71,7 +73,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Recordings cannot be longer than five minutes." }, { status: 413 })
     }
 
-    const question = await pool.query(
+    const question = await read(
       "SELECT 1 FROM mednexus_theory_questions WHERE id=$1 AND status='published'",
       [questionId],
     )

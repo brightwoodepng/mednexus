@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
@@ -61,16 +62,17 @@ type SnapshotResult = {
   invalidQuestionIds: string[]
 }
 
-async function loadQuestionSnapshot(questionIds: string[], validateSoloPool: boolean): Promise<SnapshotResult> {
+async function loadQuestionSnapshot(questionIds: string[], validateSoloPool: boolean, academicLevel: string | null): Promise<SnapshotResult> {
   const saved = await pool.query<{ question: Question }>(
     `SELECT question.value AS question
      FROM mednexus_questions source
      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb)) question(value)
-     WHERE source.id=1 AND question.value->>'id'=ANY($1::text[])`,
-    [questionIds],
+     WHERE source.id=1 AND question.value->>'id'=ANY($1::text[])
+       AND ${mcqAcademicAccess('question.value', '$2')}`,
+    [questionIds, academicLevel],
   )
   const savedBank = saved.rows.map(row => row.question)
-  const bank = savedBank.length ? savedBank : questionsDatabase
+  const bank = savedBank.length || academicLevel !== null ? savedBank : questionsDatabase
   const permittedPool = validateSoloPool ? buildGameQuestionPool(bank) : null
   const permittedQuestions = permittedPool?.questions ?? bank
   const byId = new Map(permittedQuestions.map((question) => [question.id, question]))
@@ -116,7 +118,7 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const loaded = await loadQuestionSnapshot(questionIds, SOLO_GAME_MODES.has(mode))
+    const loaded = await loadQuestionSnapshot(questionIds, SOLO_GAME_MODES.has(mode), academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
     if (loaded.duplicateCounts.id || loaded.duplicateCounts.content) {
       console.warn("[economy-session] Duplicate question records excluded", loaded.duplicateCounts)
     }
