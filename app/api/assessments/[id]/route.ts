@@ -1,3 +1,6 @@
+import { academicAccessEnabled, canReadAcademicMcqModule, learnerAcademicLevel } from "@/lib/content-academic-levels"
+import { getRequestAuth } from "@/lib/request-auth"
+import { ENTRANCE_LEVEL } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { auditAdmin } from "@/lib/platform-settings"
@@ -66,6 +69,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
+    if (!canManageAssessments && academicAccessEnabled()) {
+      const auth = await getRequestAuth(req, { allowGuest: true })
+      const level = auth ? await learnerAcademicLevel(auth) : shareToken ? ENTRANCE_LEVEL : ""
+      if (!await canReadAcademicMcqModule(pool, row.module_name, level)) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 })
+      }
+    }
     const assessment = rowToAssessment(row)
 
     const questions = await loadAssessmentQuestions(

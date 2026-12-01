@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { requireAuthenticatedUser } from "@/lib/request-auth"
@@ -219,6 +220,17 @@ function instrument(response: NextResponse, queryCount: number, kind: "unchanged
   return response
 }
 
+async function canReadAcademicRoom(pin: string, auth: { uid: string; isGuest: boolean }) {
+  if (!academicAccessEnabled()) return true
+  const level = await learnerAcademicLevel(auth)
+  if (!level) return false
+  const { rowCount } = await pool.query(
+    "SELECT 1 FROM mednexus_game_rooms WHERE pin = $1 AND academic_level = $2",
+    [pin, level],
+  )
+  return Boolean(rowCount)
+}
+
 // GET /api/game-rooms/[pin] — poll room state
 export async function GET(
   req: Request,
@@ -230,6 +242,7 @@ export async function GET(
     const auth = await requireAuthenticatedUser(req, { cacheMs: 15_000 })
     if (!auth) return NextResponse.json(roomError("AUTHENTICATION_REQUIRED", "Authentication required", 401), { status: 401 })
     const { pin } = await params
+    if (!await canReadAcademicRoom(pin, auth)) return NextResponse.json({ error: "Room not found" }, { status: 404 })
     const searchParams = new URL(req.url).searchParams
     const suppliedId = searchParams.get("playerId")
     const versionParam = searchParams.get("version")
@@ -301,9 +314,10 @@ export async function PATCH(
 ) {
   const auth = await requireAuthenticatedUser(req)
   if (!auth) return NextResponse.json(roomError("AUTHENTICATION_REQUIRED", "Authentication required", 401), { status: 401 })
+  const { pin } = await params
+  if (!await canReadAcademicRoom(pin, auth)) return NextResponse.json({ error: "Room not found" }, { status: 404 })
   const client = await pool.connect()
   try {
-    const { pin } = await params
     const body = await req.json() as {
       action: "join" | "start" | "answer" | "advance" | "finish" | "place_wager" | "disconnect"
       playerId?: string

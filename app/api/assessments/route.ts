@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { auditAdmin, getPlatformSettings } from "@/lib/platform-settings"
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
     const admin = await requireAdminRequest(req, "manage_assessments")
     const canManageAssessments = Boolean(admin)
     const auth = canManageAssessments ? admin : await getRequestAuth(req, { allowGuest: true })
+    const academicLevel = !canManageAssessments && academicAccessEnabled() ? await learnerAcademicLevel(auth && "isGuest" in auth ? auth : null) : null
     const { page, pageSize, offset } = boundedPagination(req.nextUrl.searchParams)
     const result = await pool.query(
       `SELECT
@@ -71,9 +73,10 @@ export async function GET(req: NextRequest) {
            AND submitted_at IS NOT NULL
        ) attempts ON $2 <> ''
        WHERE ($1::boolean OR a.status = 'live')
+         AND ${mcqAcademicAccess("jsonb_build_object('module', a.module_name)", '$5')}
        ORDER BY a.created_at DESC
        LIMIT $3 OFFSET $4`,
-      [canManageAssessments, auth?.uid ?? "", pageSize, offset],
+      [canManageAssessments, auth?.uid ?? "", pageSize, offset, academicLevel],
     )
 
     const defaults = canManageAssessments ? await getPlatformSettings(pool) : null

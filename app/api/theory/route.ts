@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, theoryLearnerQuery } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import { getRequestAuth, requireRegisteredUser, unauthorized } from "@/lib/request-auth"
 import {
@@ -23,22 +24,23 @@ export async function GET(request: NextRequest) {
   try {
     const pool = await theoryPool()
     const auth = await getRequestAuth(request)
+    const read = theoryLearnerQuery(pool, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
     const userId = auth?.uid ?? null
 
     if (mode === "catalog") {
       const [collections, modules, disciplines, sets] = await Promise.all([
-        pool.query(`SELECT c.id, c.slug, c.title, c.kind, c.sort_order AS "sortOrder",
+        read(`SELECT c.id, c.slug, c.title, c.kind, c.sort_order AS "sortOrder",
           COUNT(DISTINCT q.id)::int AS "totalQuestions",
           COUNT(DISTINCT CASE WHEN rp.completed_at IS NOT NULL THEN q.id END)::int AS "completedQuestions"
           FROM mednexus_theory_collections c
           LEFT JOIN mednexus_theory_questions q ON q.collection_id=c.id AND q.status='published' AND q.deleted_at IS NULL
           LEFT JOIN mednexus_theory_reading_progress rp ON rp.question_id=q.id AND rp.user_id=$1
-          WHERE c.status='published' GROUP BY c.id ORDER BY c.sort_order, c.title`, [userId]),
-        pool.query(`SELECT id, collection_id AS "collectionId", name, description, sort_order AS "sortOrder"
+          WHERE c.status='published' GROUP BY c.id, c.slug, c.title, c.kind, c.sort_order ORDER BY c.sort_order, c.title`, [userId]),
+        read(`SELECT id, collection_id AS "collectionId", name, description, sort_order AS "sortOrder"
           FROM mednexus_theory_modules WHERE deleted_at IS NULL ORDER BY sort_order, name`),
-        pool.query(`SELECT id, collection_id AS "collectionId", name, sort_order AS "sortOrder"
+        read(`SELECT id, collection_id AS "collectionId", name, sort_order AS "sortOrder"
           FROM mednexus_theory_disciplines WHERE deleted_at IS NULL ORDER BY sort_order, name`),
-        pool.query(`SELECT s.id, s.collection_id AS "collectionId", s.module_id AS "moduleId",
+        read(`SELECT s.id, s.collection_id AS "collectionId", s.module_id AS "moduleId",
           s.discipline_id AS "disciplineId", s.name, s.description, s.question_limit AS "questionLimit",
           ${theorySetDisplayProjection("s")},
           COUNT(q.id)::int AS "totalQuestions",
@@ -48,7 +50,7 @@ export async function GET(request: NextRequest) {
           LEFT JOIN mednexus_theory_questions q ON q.set_id=s.id AND q.status='published' AND q.deleted_at IS NULL
           LEFT JOIN mednexus_theory_reading_progress rp ON rp.question_id=q.id AND rp.user_id=$1
           WHERE s.status='published' AND s.deleted_at IS NULL
-          GROUP BY s.id ORDER BY s.sort_order, s.name`, [userId]),
+          GROUP BY s.id, s.collection_id, s.module_id, s.discipline_id, s.name, s.description, s.question_limit, s.sort_order ORDER BY s.sort_order, s.name`, [userId]),
       ])
       return NextResponse.json({ collections: collections.rows, modules: modules.rows, disciplines: disciplines.rows, sets: sets.rows })
     }
@@ -57,7 +59,7 @@ export async function GET(request: NextRequest) {
       const setId = request.nextUrl.searchParams.get("id")
       if (!setId) return badRequest("Set id is required.")
       const [setResult, questions] = await Promise.all([
-        pool.query(`SELECT s.id, s.name, s.description, s.collection_id AS "collectionId",
+        read(`SELECT s.id, s.name, s.description, s.collection_id AS "collectionId",
           s.module_id AS "moduleId", s.discipline_id AS "disciplineId",
           ${theorySetDisplayProjection("s")},
           c.title AS "collectionTitle", c.kind, m.name AS "moduleName", d.name AS "disciplineName"
@@ -66,7 +68,7 @@ export async function GET(request: NextRequest) {
           LEFT JOIN mednexus_theory_modules m ON m.id=s.module_id
           LEFT JOIN mednexus_theory_disciplines d ON d.id=s.discipline_id
           WHERE s.id=$1 AND s.status='published' AND s.deleted_at IS NULL`, [setId]),
-        pool.query(`SELECT q.id, q.title, q.prompt, q.sort_order AS "sortOrder", q.marks,
+        read(`SELECT q.id, q.title, q.prompt, q.sort_order AS "sortOrder", q.marks,
           (rp.completed_at IS NOT NULL) AS completed,
           EXISTS(SELECT 1 FROM mednexus_theory_bookmarks b WHERE b.user_id=$2 AND b.question_id=q.id) AS bookmarked,
           EXISTS(SELECT 1 FROM mednexus_theory_revision_queue r WHERE r.user_id=$2 AND r.question_id=q.id AND r.active) AS revision,
@@ -85,7 +87,7 @@ export async function GET(request: NextRequest) {
     if (mode === "question") {
       const questionId = request.nextUrl.searchParams.get("id")
       if (!questionId) return badRequest("Question id is required.")
-      const result = await pool.query(`SELECT ${theoryQuestionProjection},
+      const result = await read(`SELECT ${theoryQuestionProjection},
         c.title AS "collectionTitle", m.name AS "moduleName", d.name AS "disciplineName", s.name AS "setTitle",
         ${theorySetDisplayProjection("s")}
         FROM mednexus_theory_questions q
@@ -96,13 +98,13 @@ export async function GET(request: NextRequest) {
         WHERE q.id=$1 AND q.status='published' AND q.deleted_at IS NULL`, [questionId])
       const question = result.rows[0]
       if (!question) return NextResponse.json({ error: "Question not found." }, { status: 404 })
-      const siblings = await pool.query(`SELECT id FROM mednexus_theory_questions
+      const siblings = await read(`SELECT id FROM mednexus_theory_questions
         WHERE set_id IS NOT DISTINCT FROM $1 AND status='published' AND deleted_at IS NULL ORDER BY sort_order, created_at, id`, [question.setId])
       const ids = siblings.rows.map(row => row.id as string)
       const index = ids.indexOf(questionId)
       let state = null
       if (userId) {
-        const stateResult = await pool.query(`SELECT
+        const stateResult = await read(`SELECT
           rp.opened_at AS "openedAt", rp.reviewed_at AS "reviewedAt", rp.completed_at AS "completedAt", rp.confidence,
           EXISTS(SELECT 1 FROM mednexus_theory_bookmarks b WHERE b.user_id=$1 AND b.question_id=$2) AS bookmark,
           EXISTS(SELECT 1 FROM mednexus_theory_revision_queue r WHERE r.user_id=$1 AND r.question_id=$2 AND r.active) AS revision,
@@ -138,7 +140,7 @@ export async function GET(request: NextRequest) {
           : "JOIN mednexus_theory_bookmarks owned ON owned.question_id=q.id AND owned.user_id=$1"
       const dateColumn = view === "notes" ? "owned.updated_at" : view === "revision" ? "owned.added_at" : "owned.created_at"
       const order = sort === "module" ? `COALESCE(m.name,d.name), q.sort_order` : sort === "priority" && view === "revision" ? `owned.priority DESC, ${dateColumn} DESC` : `${dateColumn} DESC`
-      const result = await pool.query(`SELECT q.id, q.title, q.prompt, q.marks, c.title AS collection,
+      const result = await read(`SELECT q.id, q.title, q.prompt, q.marks, c.title AS collection,
         m.name AS module, d.name AS discipline, s.name AS "setTitle", ${theorySetDisplayProjection("s")},
         ${dateColumn} AS "updatedAt",
         ${view === "notes" ? "owned.body AS note," : "NULL::text AS note,"}
@@ -162,7 +164,7 @@ export async function GET(request: NextRequest) {
       if (query.length < 2) return NextResponse.json({ items: [], page, pageSize, total: 0 })
       const collectionId = request.nextUrl.searchParams.get("collectionId")
       const groupId = request.nextUrl.searchParams.get("groupId")
-      const result = await pool.query(`SELECT q.id, q.title, q.prompt, c.title AS collection,
+      const result = await read(`SELECT q.id, q.title, q.prompt, c.title AS collection,
         m.name AS module, d.name AS discipline, s.name AS "setTitle", ${theorySetDisplayProjection("s")},
         CASE WHEN $1::text IS NOT NULL THEN n.body ELSE NULL END AS "noteMatch",
         ts_headline('english', q.prompt, plainto_tsquery('english', $2),
@@ -199,7 +201,7 @@ export async function GET(request: NextRequest) {
     if (mode === "progress") {
       if (!auth) return unauthorized()
       const [totals, groups, recent] = await Promise.all([
-        pool.query(`SELECT COUNT(q.id)::int AS total,
+        read(`SELECT COUNT(q.id)::int AS total,
           COUNT(CASE WHEN rp.completed_at IS NOT NULL THEN 1 END)::int AS completed,
           COUNT(CASE WHEN rp.opened_at IS NOT NULL AND rp.completed_at IS NULL THEN 1 END)::int AS "inProgress",
           COUNT(CASE WHEN rp.confidence='low' THEN 1 END)::int AS "needsRevision",
@@ -214,7 +216,7 @@ export async function GET(request: NextRequest) {
           FROM mednexus_theory_questions q
           LEFT JOIN mednexus_theory_reading_progress rp ON rp.question_id=q.id AND rp.user_id=$1
           WHERE q.status='published' AND q.deleted_at IS NULL`, [auth.uid]),
-        pool.query(`SELECT c.id AS "collectionId", c.title AS collection,
+        read(`SELECT c.id AS "collectionId", c.title AS collection,
           COALESCE(m.id,d.id) AS "groupId", COALESCE(m.name,d.name,'Unassigned') AS name,
           COUNT(q.id)::int AS total,
           COUNT(CASE WHEN rp.completed_at IS NOT NULL THEN 1 END)::int AS completed,
@@ -233,7 +235,7 @@ export async function GET(request: NextRequest) {
           ) set_progress ON TRUE
           WHERE q.status='published' AND q.deleted_at IS NULL
           GROUP BY c.id,c.title,m.id,m.name,d.id,d.name ORDER BY c.title,name`, [auth.uid]),
-        pool.query(`SELECT ra.activity_type AS type, ra.occurred_at AS "occurredAt", q.id AS "questionId",
+        read(`SELECT ra.activity_type AS type, ra.occurred_at AS "occurredAt", q.id AS "questionId",
           q.prompt, COALESCE(m.name,d.name) AS "groupName", s.name AS "setTitle",
           ${theorySetDisplayProjection("s")}
           FROM mednexus_theory_recent_activity ra
@@ -262,11 +264,12 @@ export async function POST(request: NextRequest) {
     const action = String(body.action ?? "")
     const questionId = typeof body.questionId === "string" ? body.questionId : null
     const pool = await theoryPool()
+    const read = theoryLearnerQuery(pool, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
 
     if (action !== "session" && !questionId) return badRequest("Question id is required.")
     let questionHasAnswer = false
     if (questionId) {
-      const exists = await pool.query(`SELECT
+      const exists = await read(`SELECT
         (TRIM(model_answer)<>'') AS has_answer
         FROM mednexus_theory_questions WHERE id=$1 AND status='published' AND deleted_at IS NULL`, [questionId])
       if (!exists.rows.length) return NextResponse.json({ error: "Question not found." }, { status: 404 })
@@ -414,11 +417,11 @@ export async function POST(request: NextRequest) {
       const kind = body.kind === "revision" ? "revision" : "set"
       const setId = typeof body.setId === "string" ? body.setId : null
       const rows = kind === "revision"
-        ? await pool.query(`SELECT q.id FROM mednexus_theory_revision_queue r
+        ? await read(`SELECT q.id FROM mednexus_theory_revision_queue r
           JOIN mednexus_theory_questions q ON q.id=r.question_id
           WHERE r.user_id=$1 AND r.active AND q.status='published' AND q.deleted_at IS NULL
           ORDER BY r.priority DESC,r.added_at`, [auth.uid])
-        : await pool.query(`SELECT id FROM mednexus_theory_questions
+        : await read(`SELECT id FROM mednexus_theory_questions
           WHERE set_id=$1 AND status='published' AND deleted_at IS NULL ORDER BY sort_order,created_at,id`, [setId])
       if (!rows.rows.length) return badRequest("There are no questions available for this session.")
       const id = theoryId("theory-session")

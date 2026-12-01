@@ -1,3 +1,5 @@
+import { academicAccessEnabled, canReadAcademicMcqModule, learnerAcademicLevel } from "@/lib/content-academic-levels"
+import { ENTRANCE_LEVEL } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import { randomUUID } from "crypto"
 import type { Pool, PoolClient } from "pg"
@@ -106,6 +108,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const answers = body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)
       ? body.answers as Record<string, string | null> : {}
 
+    const academicLevel = academicAccessEnabled()
+      ? account.role === "EXTERNAL" ? ENTRANCE_LEVEL : await learnerAcademicLevel(account)
+      : null
     client = await pool.connect()
     await client.query("BEGIN")
     // Serialize attempt consumption for one assessment/user pair. This prevents
@@ -113,7 +118,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [id, account.uid])
 
     const asmtRes = await client.query(
-      `SELECT id,question_ids,tries_allowed,pass_mark,
+      `SELECT id,question_ids,tries_allowed,pass_mark,module_name,
         ${assessmentGradingModeSql("mednexus_assessments")} AS grading_mode,status
        FROM mednexus_assessments WHERE id = $1 FOR UPDATE`,
       [id],
@@ -122,6 +127,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!asmt) { await client.query("ROLLBACK"); return NextResponse.json({ error: "Assessment not found" }, { status: 404 }) }
     if (asmt.status !== "live") { await client.query("ROLLBACK"); return NextResponse.json({ error: "Assessment is not live" }, { status: 403 }) }
 
+    if (academicLevel !== null && !await canReadAcademicMcqModule(client, asmt.module_name, academicLevel)) {
+      await client.query("ROLLBACK")
+      return NextResponse.json({ error: "Assessment not found" }, { status: 404 })
+    }
     const triesRes = await client.query(
       "SELECT COUNT(*) FROM mednexus_assessment_attempts WHERE assessment_id = $1 AND user_id = $2 AND submitted_at IS NOT NULL",
       [id, account.uid],

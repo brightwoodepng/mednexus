@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, theoryLearnerQuery } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import { geminiAvailable, refineTheoryNoteWithGemini } from "@/lib/gemini"
 import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
@@ -16,6 +17,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireRegisteredUser(request)
   if (!auth) return unauthorized()
   const pool = await theoryPool()
+  const read = theoryLearnerQuery(pool, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
   let quotaUsed = 0
   let outcome = "failed"
 
@@ -37,7 +39,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "A question and non-empty note are required." }, { status: 400 })
     }
 
-    const questionResult = await pool.query(
+    const questionResult = await read(
       `SELECT title, prompt FROM mednexus_theory_questions
        WHERE id=$1 AND status='published'`,
       [questionId],

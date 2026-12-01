@@ -14,11 +14,12 @@ describe("MCQ importer wiring", () => {
 
     expect(page).toContain("<McqBankWorkspace />")
     expect(workspace).toContain("onOpenImporter={() => setImporterOpen(true)}")
-    expect(workspace).toContain("{importerOpen && (")
+    expect(workspace).toContain("{importerOpen && classLevel && (")
     expect(workspace).toContain("<UniversalImporter")
-    expect(workspace).toMatch(/onImport=\{\(questions\) => \{[\s\S]*setPendingImport\(questions\)[\s\S]*setImporterOpen\(false\)/)
+    expect(workspace).toContain("onImport={questions => void importQuestions(questions)}")
+    expect(workspace).toContain("classLevel, drafts: questions")
     expect(workspace).toContain("onPendingImportConsumed={() => setPendingImport(null)}")
-    expect(workspace).toContain("onClose={() => setImporterOpen(false)}")
+    expect(workspace).toContain('onClose={() => { setImporterOpen(false); setClassLevel("") }')
   })
 
   it("routes plain-text files through the resumable MCQ import workflow", async () => {

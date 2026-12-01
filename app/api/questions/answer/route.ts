@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { measuredJson } from "@/lib/api-efficiency"
+import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
 import { requireAuthenticatedUser } from "@/lib/request-auth"
 
 function sameAnswer(actual: unknown, expected: unknown) {
@@ -18,7 +19,8 @@ function sameAnswer(actual: unknown, expected: unknown) {
 export async function POST(req: NextRequest) {
   const queryStartedAt = performance.now()
   try {
-    if (!await requireAuthenticatedUser(req)) {
+    const auth = await requireAuthenticatedUser(req)
+    if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
     const body = await req.json() as { questionId?: unknown; answer?: unknown }
@@ -41,8 +43,9 @@ export async function POST(req: NextRequest) {
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data, '[]'::jsonb))
          AS question(value)
        WHERE source.id = 1 AND question.value->>'id' = $1
+         AND ${mcqAcademicAccess('question.value', '$2')}
        LIMIT 1`,
-      [body.questionId],
+      [body.questionId, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null],
     )
     if (!result.rows.length) {
       return NextResponse.json({ error: "Question not found." }, { status: 404 })

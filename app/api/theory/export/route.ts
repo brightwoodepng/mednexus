@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel, theoryLearnerQuery } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import PDFDocument from "pdfkit"
 import { getRequestAuth, unauthorized } from "@/lib/request-auth"
@@ -36,6 +37,7 @@ export async function POST(request: NextRequest) {
     const includeAnswers = body.includeAnswers === true
     const includeNotes = body.includeNotes === true && Boolean(auth)
     const pool = await theoryPool()
+    const read = theoryLearnerQuery(pool, academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
     const join = source === "bookmarks"
       ? "JOIN mednexus_theory_bookmarks owned ON owned.question_id=q.id AND owned.user_id=$1"
       : source === "revision"
@@ -44,7 +46,7 @@ export async function POST(request: NextRequest) {
           ? "JOIN mednexus_theory_notes owned ON owned.question_id=q.id AND owned.user_id=$1"
           : ""
     const where = source === "set" ? "q.set_id=$2" : "TRUE"
-    const result = await pool.query(`SELECT q.id,q.title,q.prompt,q.model_answer AS "modelAnswer",
+    const result = await read(`SELECT q.id,q.title,q.prompt,q.model_answer AS "modelAnswer",
       q.key_marking_points AS "keyMarkingPoints",q.marks,
       c.title AS collection,COALESCE(m.name,d.name,'Unassigned') AS "groupName",s.name AS "setTitle",
       ${theorySetDisplayProjection("s")},

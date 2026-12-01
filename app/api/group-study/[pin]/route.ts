@@ -1,3 +1,4 @@
+import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { NextResponse } from "next/server"
 import type { PoolClient } from "pg"
 import pool, { ensureGroupStudySchema } from "@/lib/db"
@@ -26,6 +27,7 @@ import { ensureNotificationSchema } from "@/lib/notification-schema"
 import { notifyRoomMembers, notifyUser } from "@/lib/personal-notifications"
 
 type RoomRow = {
+  academic_level?: string | null
   study_type: "mcq" | "theory"
   id: string; pin: string; host_user_id: string; module_id: string; discipline: string | null; difficulty: string
   question_count: number; timer_seconds: number | null; status: string; current_question_index: number
@@ -417,12 +419,13 @@ export async function GET(req: Request, context: { params: Promise<{ pin: string
   const auth = await requireAuthenticatedUser(req)
   if (!auth) return fail("Sign in or continue as a guest to join Group Study", 401, "AUTHENTICATION_REQUIRED")
   try { await ensureGroupStudySchema() } catch (error) { console.error("[group-study schema GET]", error); return fail("Group Study is temporarily unavailable", 503, "SCHEMA_UNAVAILABLE") }
+  const academicLevel = academicAccessEnabled() ? await learnerAcademicLevel(auth) : null
   const { pin } = await context.params
   const client = await pool.connect()
   try {
     await client.query("BEGIN")
     let room = await lockedRoom(client, pin)
-    if (!room) { await client.query("ROLLBACK"); return fail("Room not found", 404, "ROOM_NOT_FOUND") }
+    if (!room || (academicLevel !== null && (!academicLevel || room.academic_level !== academicLevel))) { await client.query("ROLLBACK"); return fail("Room not found", 404, "ROOM_NOT_FOUND") }
     room = await maintainRoom(client, room)
     if (["ended", "expired"].includes(room.status)) { await client.query("ROLLBACK"); return fail("This room has expired", 410, "ROOM_EXPIRED") }
     const statusCheck = new URL(req.url).searchParams.get("check") === "1"
@@ -454,13 +457,14 @@ export async function POST(req: Request, context: { params: Promise<{ pin: strin
   const auth = await requireAuthenticatedUser(req)
   if (!auth) return fail("Sign in or continue as a guest to join Group Study", 401, "AUTHENTICATION_REQUIRED")
   try { await Promise.all([ensureGroupStudySchema(), ensureNotificationSchema(pool)]) } catch (error) { console.error("[group-study schema POST]", error); return fail("Group Study is temporarily unavailable", 503, "SCHEMA_UNAVAILABLE") }
+  const academicLevel = academicAccessEnabled() ? await learnerAcademicLevel(auth) : null
   const { pin } = await context.params
   const body = await req.json().catch(() => ({})) as { action?: string; answer?: unknown; ready?: unknown; force?: unknown; targetUserId?: unknown; questionPosition?: unknown; expectedIndex?: unknown; navigationMode?: unknown }
   const client = await pool.connect()
   try {
     await client.query("BEGIN")
     let room = await lockedRoom(client, pin)
-    if (!room) { await client.query("ROLLBACK"); return fail("Room not found", 404, "ROOM_NOT_FOUND") }
+    if (!room || (academicLevel !== null && (!academicLevel || room.academic_level !== academicLevel))) { await client.query("ROLLBACK"); return fail("Room not found", 404, "ROOM_NOT_FOUND") }
     room = await maintainRoom(client, room)
     let member = await membership(client, room.id, auth.uid, true)
 

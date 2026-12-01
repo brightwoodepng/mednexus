@@ -1,3 +1,5 @@
+import { assignImportedGroup, ContentLevelConflict, mcqAudienceKey } from "@/lib/content-academic-levels"
+import { isValidLevel } from "@/lib/levels"
 import { randomUUID } from "crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
@@ -35,7 +37,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json() as { bank?: string; sourceName?: string; drafts?: unknown[]; errors?: unknown[] }
+  const body = await req.json() as { bank?: string; sourceName?: string; classLevel?: unknown; drafts?: unknown[]; errors?: unknown[] }
   const bank = body.bank === "theory" ? "theory" : "mcq"
   const permission = bank === "theory" ? "manage_theory_content" : "manage_mcq_content"
   const admin = await requireAdminRequest(req, permission)
@@ -43,6 +45,8 @@ export async function POST(req: NextRequest) {
   if (!Array.isArray(body.drafts) || body.drafts.length === 0 || body.drafts.length > 1000) return NextResponse.json({ error: "Provide 1–1000 parsed drafts." }, { status: 400 })
   const { default: pool } = await import("@/lib/db")
   if (bank === "mcq") {
+    if (!isValidLevel(body.classLevel)) return NextResponse.json({ error: "Choose a valid academic level." }, { status: 400 })
+    const classLevel = body.classLevel
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
@@ -70,6 +74,9 @@ export async function POST(req: NextRequest) {
         const { importStatus: _status, importIndex: _index, ...question } = record
         questions.push({ ...question, id: questionId, status: "draft", moduleStatus: "draft", updatedAt: new Date().toISOString() })
       })
+      for (const module of [...new Set(questions.map(mcqAudienceKey))].sort()) {
+        await assignImportedGroup(client, "mcq_module", module, classLevel)
+      }
       if (questions.length) await client.query(`UPDATE mednexus_questions
         SET data=COALESCE(data,'[]'::jsonb)||$1::jsonb,updated_at=NOW() WHERE id=1`, [JSON.stringify(questions)])
       const id = `import-${randomUUID()}`
@@ -82,6 +89,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ id, status: "committed", imported: questions.length, totalCount: body.drafts.length, errorCount: errors.length, errors }, { status: 201 })
     } catch (error) {
       await client.query("ROLLBACK")
+      if (error instanceof ContentLevelConflict) return NextResponse.json({ error: error.message }, { status: 409 })
       console.error("[admin/content/import drafts]", error)
       return NextResponse.json({ error: "MCQ import failed. No drafts were saved." }, { status: 500 })
     } finally { client.release() }

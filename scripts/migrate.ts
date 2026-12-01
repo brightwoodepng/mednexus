@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
 
 type MigrationEnvironment = Record<string, string | undefined>
@@ -24,8 +25,10 @@ export async function migrate() {
 
   // Do not load lib/db until after the guard. pg otherwise interprets a missing
   // connection string as a request to use its localhost defaults.
-  const { ensureSchema } = await import("../lib/db")
+  const { default: pool, ensureSchema } = await import("../lib/db")
   await ensureSchema()
+  const academicLevels = await readFile(new URL("../migrations/2026-12-01-academic-levels.sql", import.meta.url), "utf8")
+  await pool.query(academicLevels)
   console.log("Database migrations applied.")
 }
 
