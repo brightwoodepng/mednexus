@@ -35,7 +35,6 @@ interface RawRoom {
   question_count?: number
   players: RoomPlayer[]; version: number; created_at: Date
   scored_uids: string[]; phase_started_at: Date
-  answer_history: Record<string, Array<{ qi: number; answer: string }>>
   knockout_winner_id: string | null
 }
 
@@ -556,17 +555,20 @@ export async function PATCH(
           return { ...p, answer: body.answer!, answeredAt: now, reactionTimeMs, score: newScore, streak: newStreak }
         })
 
-        const answerHistory = row.answer_history ?? {}
-        if (shouldRecordAnswer) {
-          answerHistory[body.playerId] = [
-            ...(answerHistory[body.playerId] ?? []),
-            { qi: row.current_qi, answer: body.answer },
-          ]
-        }
-
+        // Append under the room lock so earlier answers stay available for reward eligibility.
+        const answerEntry = shouldRecordAnswer
+          ? JSON.stringify([{ qi: row.current_qi, answer: body.answer }])
+          : null
         await client.query(
-          "UPDATE mednexus_game_rooms SET players = $1, answer_history = $2::jsonb, version = COALESCE(version, 0) + 1 WHERE pin = $3",
-          [JSON.stringify(players), JSON.stringify(answerHistory), pin]
+          `UPDATE mednexus_game_rooms
+              SET players = $1,
+                  answer_history = CASE WHEN $2::jsonb IS NULL THEN answer_history
+                    ELSE jsonb_set(answer_history, ARRAY[$3::text],
+                      COALESCE(answer_history -> $3::text, '[]'::jsonb) || $2::jsonb)
+                  END,
+                  version = COALESCE(version, 0) + 1
+            WHERE pin = $4`,
+          [JSON.stringify(players), answerEntry, body.playerId, pin]
         )
 
         // ── Pressure timer ──────────────────────────────────────────────────────
