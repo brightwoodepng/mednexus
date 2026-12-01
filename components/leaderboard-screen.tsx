@@ -9,14 +9,15 @@ import type { LeaderboardEntry } from "@/components/public-profile-modal"
 import type { Screen } from "@/lib/view"
 import { CosmeticHighlight, getCosmeticPresentation } from "@/components/cosmetics"
 
-type RankingTab = "season" | "monthly" | "alltime"
-type LeaderboardErrorCode = "ECONOMY_SEASON_MISSING" | "ECONOMY_SCHEMA_NOT_READY" | "LEADERBOARD_DATA_INVALID"
+type RankingTab = "season" | "weekly" | "monthly" | "alltime"
+type RankingScope = "class" | "everyone"
+type LeaderboardErrorCode = "ECONOMY_SEASON_MISSING" | "ECONOMY_SCHEMA_NOT_READY" | "LEADERBOARD_DATA_INVALID" | "CLASS_LEVEL_REQUIRED"
 type LeaderboardScreenProps = { onNavigate?: (screen: Screen) => void }
 type ActiveSeason = { id: string; name: string; startsAt: string }
 
 const ranges: Array<{ id: RankingTab; label: string; description: string }> = [
+  { id: "weekly", label: "Weekly", description: "XP earned since Monday" },
   { id: "monthly", label: "Monthly", description: "XP earned this calendar month" },
-  { id: "season", label: "Season", description: "XP earned in the active season" },
   { id: "alltime", label: "All-time", description: "Lifetime XP earned across MedNexus" },
 ]
 
@@ -192,6 +193,8 @@ function ViewerCard({ entry, onProfile, onStudy }: { entry: LeaderboardEntry; on
 export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
   const { user } = useApp()
   const [tab, setTab] = useState<RankingTab>("monthly")
+  const [scope, setScope] = useState<RankingScope>("everyone")
+  const latestRequest = useRef<AbortController | null>(null)
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   const [viewerEntry, setViewerEntry] = useState<LeaderboardEntry | null>(null)
   const [activeSeason, setActiveSeason] = useState<ActiveSeason | null>(null)
@@ -206,7 +209,11 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
     }
   }, [])
 
-  const fetchData = useCallback(async (range: RankingTab) => {
+  const fetchData = useCallback(async (range: RankingTab, audience: RankingScope) => {
+    latestRequest.current?.abort()
+    const controller = new AbortController()
+    latestRequest.current = controller
+    setSelected(null)
     setLoading(true)
     setError(null)
     try {
@@ -215,32 +222,39 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       const headers: Record<string, string> = {}
       if (sessionToken) headers["x-session-token"] = sessionToken
       else if (guestToken) headers["x-guest-token"] = guestToken
-      const response = await fetch(`/api/leaderboard?tab=${range}`, { headers })
+      const response = await fetch(`/api/leaderboard?tab=${range}&scope=${audience}`, { headers, signal: controller.signal })
       const body = await response.json().catch(() => ({})) as { entries?: LeaderboardEntry[]; viewerEntry?: LeaderboardEntry | null; season?: ActiveSeason; code?: LeaderboardErrorCode }
       if (!response.ok) {
         if (response.status === 401) throw new Error("AUTH_EXPIRED")
         throw new Error(body.code ?? "UNKNOWN")
       }
+      if (controller.signal.aborted) return
       setEntries(body.entries ?? [])
       setViewerEntry(body.viewerEntry ?? null)
       if (body.season) setActiveSeason(body.season)
     } catch (cause) {
+      if (controller.signal.aborted) return
       const code = cause instanceof Error ? cause.message : "UNKNOWN"
       setError(code === "ECONOMY_SEASON_MISSING" || code === "ECONOMY_SCHEMA_NOT_READY"
         ? "Season setup is underway. Rankings will be available shortly."
-        : code === "LEADERBOARD_DATA_INVALID"
+        : code === "CLASS_LEVEL_REQUIRED"
+          ? "My Class requires an academic level on your account."
+          : code === "LEADERBOARD_DATA_INVALID"
           ? "Rankings are temporarily unavailable while we verify the data."
           : code === "AUTH_EXPIRED"
             ? "Your authentication has expired. Please sign in again, then retry."
             : "Could not load the rankings. Please try again.")
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
     }
   }, [])
 
-  useEffect(() => { void fetchData(tab) }, [fetchData, tab])
+  useEffect(() => {
+    void fetchData(tab, scope)
+    return () => latestRequest.current?.abort()
+  }, [fetchData, tab, scope])
 
-  const currentRange = ranges.find((range) => range.id === tab) ?? ranges[1]
+  const currentRange = ranges.find((range) => range.id === tab) ?? { description: "XP earned in the active season" }
   const selectedIndex = ranges.findIndex((range) => range.id === tab)
   const top3 = entries.slice(0, 3)
   const competitors = entries.slice(3)
@@ -253,8 +267,14 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       <header className="hidden text-center md:block"><div className="flex items-center justify-center gap-2"><Trophy className="text-primary" size={22} aria-hidden/><h1 className="text-xl font-black text-foreground sm:text-2xl">Rankings</h1></div><p className="mt-1 text-sm text-muted-foreground">{tab === "season" && activeSeason ? `${activeSeason.name} · ${currentRange.description}` : currentRange.description}</p></header>
       <p className="text-center text-xs text-muted-foreground md:hidden">{tab === "season" && activeSeason ? `${activeSeason.name} · ${currentRange.description}` : currentRange.description}</p>
 
+      <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Ranking audience">
+        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={scope === "class"} onClick={() => { if (tab === "season") setTab("monthly"); setScope("class") }}>My Class</button>
+        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={scope === "everyone" && tab !== "season"} onClick={() => { if (tab === "season") setTab("monthly"); setScope("everyone") }}>Everyone</button>
+        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={tab === "season"} onClick={() => { setScope("everyone"); setTab("season") }}>Season standings</button>
+      </div>
+
       <div className="relative grid grid-cols-3 rounded-2xl bg-muted p-1" role="tablist" aria-label="Ranking period">
-        <span className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-card shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(${selectedIndex * 100}%)` }} aria-hidden />
+        {selectedIndex >= 0 && <span className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-card shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(${selectedIndex * 100}%)` }} aria-hidden />}
         {ranges.map((range) => <button key={range.id} type="button" role="tab" aria-selected={tab === range.id} onClick={() => setTab(range.id)} className={"relative z-10 min-h-11 rounded-xl px-1 text-xs font-bold transition-colors sm:text-sm " + (tab === range.id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>{range.label}</button>)}
       </div>
 
@@ -263,7 +283,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
         {Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-[72px] animate-pulse rounded-2xl bg-muted" />)}
       </div>}
 
-      {!loading && error && <div className="flex flex-col items-center gap-4 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-muted-foreground" size={38}/><p className="text-sm text-muted-foreground">{error}</p><button onClick={() => void fetchData(tab)} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground">Retry</button></div>}
+      {!loading && error && <div className="flex flex-col items-center gap-4 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-muted-foreground" size={38}/><p className="text-sm text-muted-foreground">{error}</p><button onClick={() => void fetchData(tab, scope)} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground">Retry</button></div>}
 
       {!loading && !error && entries.length === 0 && <div className="flex flex-col items-center gap-3 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-primary" size={46}/><h2 className="font-bold">No rankings yet</h2><p className="max-w-sm px-5 text-sm text-muted-foreground">Start answering questions to become the first learner on this leaderboard.</p>{onNavigate && <button onClick={() => onNavigate("modules")} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground">Start studying <ArrowRight size={16}/></button>}</div>}
 
@@ -280,7 +300,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
           <div className="pointer-events-none absolute inset-x-[4%] bottom-0 h-5 rounded-[50%] bg-foreground/10 blur-md" aria-hidden />
         </section>
 
-        {tab === "monthly" && <p className="text-center text-[11px] text-muted-foreground">Accuracy appears after 50 questions in this ranking period.</p>}
+        {(tab === "monthly" || tab === "weekly") && <p className="text-center text-[11px] text-muted-foreground">Accuracy appears after 50 questions in this ranking period.</p>}
 
         {competitors.length > 0 && <section className="space-y-2" aria-label="Competitors">
           <h2 className="px-1 text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">Competitors</h2>
@@ -289,7 +309,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       </>}
 
       {showViewer && viewerEntry && <ViewerCard entry={viewerEntry} onProfile={() => setSelected(viewerEntry)} onStudy={() => onNavigate?.("modules")} />}
-      {selected && <PublicProfileModal entry={selected} npLabel={tab === "alltime" ? "Lifetime XP" : tab === "season" ? "Season XP" : "Monthly XP"} onClose={() => setSelected(null)} />}
+      {selected && <PublicProfileModal entry={selected} npLabel={tab === "alltime" ? "Lifetime XP" : tab === "season" ? "Season XP" : tab === "weekly" ? "Weekly XP" : "Monthly XP"} onClose={() => setSelected(null)} />}
       </>}
     </div>
   )
