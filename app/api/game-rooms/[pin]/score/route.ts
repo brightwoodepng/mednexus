@@ -4,7 +4,7 @@
  * Secure match-scoring RPC. The client sends ONLY the raw facts —
  * { match_id, playerId, user_answers_array } — and the server:
  *
- *  1. Loads the authoritative question_pool from the DB (never trusts the client).
+ *  1. Loads the authoritative answer key from the DB (never trusts the client).
  *  2. Calculates accuracy + NP payout entirely server-side.
  *  3. Writes the updated wallet balance atomically inside a transaction.
  *  4. Guards against double-submission via the scored_uids ledger column.
@@ -83,7 +83,16 @@ export async function POST(
 
       // ── Load authoritative room state (with row lock) ──────────────────────
       const res = await client.query(
-        "SELECT question_pool, phase, players, host_id, mode, scored_uids, answer_history FROM mednexus_game_rooms WHERE pin = $1 FOR UPDATE",
+        `SELECT phase, players, host_id, mode, scored_uids, answer_history,
+                (SELECT COALESCE(jsonb_agg(
+                   CASE WHEN item.value <> 'null'::jsonb THEN jsonb_build_object(
+                     'id', item.value->'id',
+                     'correctAnswer', item.value->'correctAnswer',
+                     'discipline', item.value->'discipline'
+                   ) END ORDER BY item.position), '[]'::jsonb)
+                 FROM jsonb_array_elements(question_pool) WITH ORDINALITY AS item(value, position)
+                ) AS answer_key
+           FROM mednexus_game_rooms WHERE pin = $1 FOR UPDATE`,
         [pin]
       )
       if (res.rows.length === 0) {
@@ -92,7 +101,7 @@ export async function POST(
       }
 
       const room = res.rows[0] as {
-        question_pool: { id: string; correctAnswer: string; discipline?: string }[]
+        answer_key: Array<{ id: string; correctAnswer: string; discipline?: string | null } | null>
         phase: string
         players: { id: string; score: number; streak: number; isSpectator?: boolean; status?: string }[]
         host_id: string
@@ -167,7 +176,7 @@ export async function POST(
         deduped.push(entry)
       }
 
-      const pool_questions = room.question_pool
+      const pool_questions = room.answer_key
       let correct = 0
       let total = 0
       let bestStreak = 0
@@ -220,10 +229,10 @@ export async function POST(
       const meaningfulParticipants = eligiblePlayers.filter((player) => {
         const validQuestions = new Set((room.answer_history?.[player.id] ?? [])
           .map(entry => entry.qi)
-          .filter(qi => Number.isInteger(qi) && room.question_pool[qi]))
+          .filter(qi => Number.isInteger(qi) && room.answer_key[qi]))
         return validQuestions.size >= economyConfig.gameRewards.multiplayer.minimumAnswers
       })
-      const meaningfulMatch = room.question_pool.length >= economyConfig.gameRewards.multiplayer.minimumAnswers
+      const meaningfulMatch = room.answer_key.length >= economyConfig.gameRewards.multiplayer.minimumAnswers
         && meaningfulParticipants.length >= economyConfig.gameRewards.multiplayer.minimumPlayers
         && playerRank > 0
         && total >= economyConfig.gameRewards.multiplayer.minimumAnswers

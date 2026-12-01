@@ -35,13 +35,17 @@ interface RawRoom {
   question_count?: number
   players: RoomPlayer[]; version: number; created_at: Date
   scored_uids: string[]; phase_started_at: Date
-  answer_history: Record<string, Array<{ qi: number; answer: string }>>
   knockout_winner_id: string | null
 }
 
 type CompactRoom = Omit<RawRoom, "question_pool"> & {
   question_pool?: SlimQuestion[]
   current_question?: SlimQuestion | null
+}
+
+type LockedRoomAction = Omit<RawRoom, "question_pool" | "question_count"> & {
+  question_count: number
+  current_question: SlimQuestion | null
 }
 
 type PollMetadata = Pick<RawRoom, "created_at" | "host_id" | "mode" | "phase" | "phase_started_at" | "version"> & {
@@ -325,13 +329,22 @@ export async function PATCH(
     body.playerId = auth.uid
     body.requesterId = auth.uid
     await client.query("BEGIN")
-    const res = await client.query("SELECT pin,mode,host_id,host_name,question_pool,current_qi,phase,players,version,scored_uids,created_at,expires_at,phase_started_at,knockout_winner_id FROM mednexus_game_rooms WHERE pin = $1 FOR UPDATE", [pin])
+    // Answer validation needs only the current question. Transitions use the pool size.
+    const res = await client.query<LockedRoomAction>(
+      `SELECT pin,mode,host_id,host_name,current_qi,phase,players,version,scored_uids,
+              created_at,phase_started_at,knockout_winner_id,
+              jsonb_array_length(question_pool)::int AS question_count,
+              CASE WHEN $2 = 'answer' AND phase = 'question'
+                THEN question_pool -> current_qi END AS current_question
+         FROM mednexus_game_rooms WHERE pin = $1 FOR UPDATE`,
+      [pin, body.action],
+    )
     if (res.rows.length === 0) {
       await client.query("ROLLBACK")
       return NextResponse.json(roomError("ROOM_NOT_FOUND", "Room not found", 404), { status: 404 })
     }
 
-    const row = res.rows[0] as RawRoom
+    const row = res.rows[0]
     if (isExpired(row)) {
       await client.query("DELETE FROM mednexus_game_rooms WHERE pin = $1", [pin])
       await client.query("COMMIT")
@@ -479,7 +492,7 @@ export async function PATCH(
         }
         if (row.phase !== "question") break
 
-        const q = row.question_pool[row.current_qi]
+        const q = row.current_question
         if (!q) break
         // Reject answers that don't map to a known option in this question.
         // This prevents spoofed option IDs from being accepted.
@@ -542,17 +555,20 @@ export async function PATCH(
           return { ...p, answer: body.answer!, answeredAt: now, reactionTimeMs, score: newScore, streak: newStreak }
         })
 
-        const answerHistory = row.answer_history ?? {}
-        if (shouldRecordAnswer) {
-          answerHistory[body.playerId] = [
-            ...(answerHistory[body.playerId] ?? []),
-            { qi: row.current_qi, answer: body.answer },
-          ]
-        }
-
+        // Append under the room lock so earlier answers stay available for reward eligibility.
+        const answerEntry = shouldRecordAnswer
+          ? JSON.stringify([{ qi: row.current_qi, answer: body.answer }])
+          : null
         await client.query(
-          "UPDATE mednexus_game_rooms SET players = $1, answer_history = $2::jsonb, version = COALESCE(version, 0) + 1 WHERE pin = $3",
-          [JSON.stringify(players), JSON.stringify(answerHistory), pin]
+          `UPDATE mednexus_game_rooms
+              SET players = $1,
+                  answer_history = CASE WHEN $2::jsonb IS NULL THEN answer_history
+                    ELSE jsonb_set(answer_history, ARRAY[$3::text],
+                      COALESCE(answer_history -> $3::text, '[]'::jsonb) || $2::jsonb)
+                  END,
+                  version = COALESCE(version, 0) + 1
+            WHERE pin = $4`,
+          [JSON.stringify(players), answerEntry, body.playerId, pin]
         )
 
         // ── Pressure timer ──────────────────────────────────────────────────────
@@ -606,7 +622,7 @@ export async function PATCH(
           // Wager mode: reveal → next wager or done
           if (row.phase === "reveal") {
             const nextQi = row.current_qi + 1
-            if (nextQi >= row.question_pool.length) {
+            if (nextQi >= row.question_count) {
               // Natural end — all questions played
               await client.query(
                 "UPDATE mednexus_game_rooms SET phase = 'done', phase_started_at = NOW(), version = COALESCE(version, 0) + 1 WHERE pin = $1",
@@ -619,7 +635,7 @@ export async function PATCH(
               // ── Last Man Standing knockout check ──────────────────────────
               // If exactly one active player remains before the final question,
               // terminate early and crown them the sole survivor.
-              const knockoutWinner = getKnockoutWinnerId(players, row.current_qi, row.question_pool.length)
+              const knockoutWinner = getKnockoutWinnerId(players, row.current_qi, row.question_count)
 
               if (knockoutWinner) {
                 await client.query(
@@ -657,7 +673,7 @@ export async function PATCH(
           )
         } else if (row.phase === "reveal") {
           const nextQi = row.current_qi + 1
-          if (nextQi >= row.question_pool.length) {
+          if (nextQi >= row.question_count) {
             await client.query(
               "UPDATE mednexus_game_rooms SET phase = 'done', phase_started_at = NOW(), version = COALESCE(version, 0) + 1 WHERE pin = $1",
               [pin]

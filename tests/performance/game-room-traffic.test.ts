@@ -7,6 +7,7 @@ type Phase = "lobby" | "question" | "reveal" | "done"
 const harness = vi.hoisted(() => ({
   row: {} as Record<string, unknown>,
   queries: [] as string[],
+  actionQuery: vi.fn(),
 }))
 
 vi.mock("@/lib/request-auth", () => ({
@@ -23,12 +24,13 @@ vi.mock("@/lib/db", () => ({
       return { rows: [{ ...harness.row }] }
     },
     connect: async () => {
-      throw new Error("poll traffic unexpectedly acquired a database client")
+      if (!harness.actionQuery.getMockImplementation()) throw new Error("poll traffic unexpectedly acquired a database client")
+      return { query: harness.actionQuery, release: () => {} }
     },
   },
 }))
 
-import { GET } from "@/app/api/game-rooms/[pin]/route"
+import { GET, PATCH } from "@/app/api/game-rooms/[pin]/route"
 
 const PARTICIPANT_COUNTS = [2, 5, 10] as const
 const QUESTION_COUNT = 10
@@ -187,5 +189,40 @@ describe("game-room route traffic budget", () => {
     expect(client).toContain("await poll()")
     expect(client).toContain("setTimeout(schedule, retryDelayRef.current)")
     expect(client).not.toMatch(/setInterval\(poll\s*,/)
+  })
+})
+
+describe("multiplayer answer reads", () => {
+  it.each([
+    { mode: "clash", startingScore: 0, expectedScore: 170, expectedStreak: 3 },
+    { mode: "cohort", startingScore: 0, expectedScore: 170, expectedStreak: 3 },
+    { mode: "wager", startingScore: 1000, expectedScore: 1100, expectedStreak: 2 },
+    { mode: "djmulti", startingScore: 500, expectedScore: 600, expectedStreak: 2 },
+  ])("validates and scores a $mode answer using just the current question", async ({ mode, startingScore, expectedScore, expectedStreak }) => {
+    setRoom(3, "question", 3)
+    const { question_pool: _, ...room } = harness.row
+    const players = room.players as Array<Record<string, unknown>>
+    Object.assign(players[1], { score: startingScore, streak: 2, balance: startingScore, wagerAmount: 100 })
+    harness.actionQuery.mockReset()
+    harness.actionQuery.mockImplementation(async (sql: string) => (
+      sql.includes("SELECT") ? { rows: [{ ...room, mode, question_count: 10 }] } : { rows: [] }
+    ))
+
+    const response = await PATCH(new Request("http://localhost/api/game-rooms/246810", {
+      method: "PATCH",
+      headers: { authorization: "Bearer player-1", "content-type": "application/json" },
+      body: JSON.stringify({ action: "answer", answer: "A", reactionTimeMs: 0 }),
+    }), { params: Promise.resolve({ pin: "246810" }) })
+
+    expect(response.status).toBe(200)
+    const lockedRead = harness.actionQuery.mock.calls.find(([sql]) => sql.includes("FOR UPDATE"))
+    expect(lockedRead?.[0]).toContain("THEN question_pool -> current_qi END AS current_question")
+    expect(lockedRead?.[0]).not.toMatch(/,\s*question_pool\s*,/)
+    expect(lockedRead?.[1]).toEqual(["246810", "answer"])
+    const update = harness.actionQuery.mock.calls.find(([sql]) => sql.includes("answer_history = CASE"))
+    expect(JSON.parse(update?.[1][0])[1]).toMatchObject({ answer: "A", score: expectedScore, streak: expectedStreak })
+    expect(JSON.parse(update?.[1][1])).toEqual([{ qi: 1, answer: "A" }])
+    expect(update?.[1].slice(2)).toEqual(["player-1", "246810"])
+    expect(update?.[0]).toContain("COALESCE(answer_history -> $3::text, '[]'::jsonb) || $2::jsonb")
   })
 })
