@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useState, useEffect } from "react"
-import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, Grid3X3, X } from "lucide-react"
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, Check, Palette, X } from "lucide-react"
 import { AppearanceModal } from "@/components/appearance-modal"
 import { useQuestionKeyboardNavigation } from "@/hooks/use-question-keyboard-navigation"
 import { useApp } from "@/contexts/app-context"
@@ -156,17 +156,17 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
   const question = questions[session.currentIndex]
   const correct = new Set(Array.isArray(question.correctAnswer) ? question.correctAnswer : question.correctAnswer ? [question.correctAnswer] : [])
   return <div className="fixed inset-0 z-[90] flex flex-col bg-background">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card p-3 sm:px-6">
-      <div className="min-w-0"><p className="flex items-center gap-2 font-bold"><BookOpen size={18} />Review</p>
-        <p className="max-w-[60vw] truncate text-xs text-muted-foreground">{session.module}{session.discipline ? " · " + session.discipline : ""}</p></div>
-      <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setThemeOpen(true)} aria-label="Appearance" className="flex h-11 w-11 items-center justify-center rounded-xl text-xl hover:bg-muted"><span aria-hidden="true">🎨</span></button>
-        <button type="button" onClick={() => { setNavigator(false); setExitOpen(true) }} disabled={busy} aria-label="Exit review" className="rounded-xl bg-muted p-3 text-foreground"><X size={18} /></button></div>
+    <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1 sm:px-4">
+      <button type="button" onClick={() => setThemeOpen(true)} aria-label="Appearance" title="Appearance" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><Palette size={18} aria-hidden="true" /></button>
+      <div className="h-5 w-px bg-border" />
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+        <BookOpen size={15} className="shrink-0 text-primary" aria-hidden="true" />
+        <span className="truncate text-sm font-semibold">{session.module}{session.discipline ? " · " + session.discipline : ""}</span>
+        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Review</span>
+      </div>
+      <button type="button" onClick={() => { setNavigator(false); setExitOpen(true) }} disabled={busy} aria-label="Exit review" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"><X size={18} aria-hidden="true" /></button>
     </header>
     <div className="relative flex min-h-0 flex-1">
-      <button type="button" onClick={() => setNavigator(!navigator)} aria-expanded={navigator} aria-controls="review-question-navigator" aria-label={navigator ? "Hide question navigator" : "Show question navigator"} title={navigator ? "Hide question navigator" : "Show question navigator"}
-        className={"absolute top-1/2 z-20 hidden h-14 w-8 lg:flex -translate-y-1/2 items-center justify-center rounded-l-xl border border-r-0 border-border bg-card text-primary shadow-md " + (navigator ? "right-[min(16rem,85vw)] lg:right-60" : "right-0")}>
-        {navigator ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
-      </button>
       {navigator && <button type="button" aria-label="Close question navigator" onClick={() => setNavigator(false)} className="absolute inset-0 z-10 bg-black/40 lg:hidden" />}
       <aside id="review-question-navigator" aria-label="Question navigator" className={(navigator ? "flex" : "hidden") + " absolute inset-x-4 bottom-4 z-20 order-last max-h-[75%] shrink-0 flex-col overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-xl sm:inset-x-auto sm:right-4 sm:w-80 lg:static lg:w-60 lg:max-h-none lg:rounded-none lg:border-0 lg:border-l lg:shadow-none"}>
         <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Question navigator</h2></div>
@@ -196,11 +196,23 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
         </article>
       </main>
     </div>
-    <footer className="relative z-30 grid grid-cols-3 gap-2 lg:grid-cols-2 border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-      <button type="button" disabled={busy || session.currentIndex === 0} onClick={() => navigate(session.currentIndex - 1)} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:gap-2 sm:px-3 sm:text-sm"><ChevronLeft size={16} className="shrink-0" /> Previous</button>
-      <button type="button" onClick={() => setNavigator(!navigator)} aria-expanded={navigator} aria-controls="review-question-navigator" aria-label={navigator ? "Hide question navigator" : "Show question navigator"} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary/10 px-1 text-xs font-semibold text-primary sm:gap-2 sm:px-3 sm:text-sm lg:hidden"><Grid3X3 size={16} className="shrink-0" /><span>Navigator</span></button>
-      {session.currentIndex === questions.length - 1 ? <button type="button" disabled={busy} onClick={() => { setNavigator(false); void leave(true) }} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:gap-2 sm:px-3 sm:text-sm">Finish review</button> :
-        <button type="button" disabled={busy} onClick={() => navigate(session.currentIndex + 1)} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground disabled:opacity-40 sm:gap-2 sm:px-3 sm:text-sm">Next <ChevronRight size={16} className="shrink-0" /></button>}
+    <footer className="relative z-30 grid shrink-0 grid-cols-3 items-center gap-2 border-t border-border bg-card px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:gap-3 md:px-5">
+      <button type="button" disabled={busy || session.currentIndex === 0} onClick={() => navigate(session.currentIndex - 1)} className="flex h-12 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground disabled:opacity-40 md:h-11 md:justify-self-start md:gap-1.5 md:border md:border-border md:bg-transparent md:px-4 md:text-sm md:font-medium md:text-foreground md:hover:bg-muted md:active:bg-muted">
+        <ChevronLeft size={18} className="shrink-0" aria-hidden="true" /> Previous
+      </button>
+      <button type="button" onClick={() => setNavigator(open => !open)} aria-expanded={navigator} aria-controls="review-question-navigator" aria-label={navigator ? "Hide question navigator" : "Show question navigator"} className="flex h-12 items-center justify-center gap-1 rounded-xl bg-primary/10 px-1 text-xs font-semibold text-primary md:h-11 md:justify-self-center md:bg-transparent md:px-3 md:text-sm md:text-muted-foreground md:hover:bg-muted md:aria-expanded:bg-muted md:aria-expanded:text-foreground">
+        <span className="tabular-nums">Q {session.currentIndex + 1}/{questions.length}</span>
+        <ChevronDown size={14} className={navigator ? "rotate-180" : undefined} aria-hidden="true" />
+      </button>
+      {session.currentIndex === questions.length - 1 ? (
+        <button type="button" disabled={busy} onClick={() => { setNavigator(false); void leave(true) }} className="flex h-12 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground hover:opacity-90 active:opacity-80 disabled:opacity-40 md:h-11 md:justify-self-end md:gap-1.5 md:px-5 md:text-sm">
+          Finish review <Check size={18} className="hidden md:block" aria-hidden="true" />
+        </button>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => navigate(session.currentIndex + 1)} className="flex h-12 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground hover:opacity-90 active:opacity-80 disabled:opacity-40 md:h-11 md:justify-self-end md:gap-1.5 md:px-5 md:text-sm">
+          Next <ChevronRight size={18} className="shrink-0" aria-hidden="true" />
+        </button>
+      )}
     </footer>
     <AppearanceModal open={themeOpen} onClose={() => setThemeOpen(false)} />
     <Modal open={exitOpen} onClose={() => { if (!busy) setExitOpen(false) }} title="Leave this review?" widthClass="max-w-sm">
