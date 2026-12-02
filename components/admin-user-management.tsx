@@ -203,6 +203,7 @@ function RegisteredTable() {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
+  const [classLevel, setClassLevel] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
   const [sort, setSort] = useState("created_at")
   const [order, setOrder] = useState("desc")
@@ -217,6 +218,7 @@ function RegisteredTable() {
     try {
       const p = new URLSearchParams()
       if (search) p.set("search", search)
+      if (classLevel) p.set("classLevel", classLevel)
       if (statusFilter) p.set("status", statusFilter)
       p.set("sort", sort)
       p.set("order", order)
@@ -227,15 +229,15 @@ function RegisteredTable() {
       if (!res.ok) throw new Error(data.error ?? "Unable to load students.")
       setUsers(data.users); setTotalCount(data.total); setCounts(data.counts ?? {}); setCanDelete(data.canDelete === true)
     } catch (cause) { if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "Unable to load students.") }
-    setLoading(false)
-  }, [search, statusFilter, sort, order, page])
+    if (!signal?.aborted) setLoading(false)
+  }, [search, classLevel, statusFilter, sort, order, page])
 
   useEffect(() => {
     const controller = new AbortController()
     const t = setTimeout(() => void fetchUsers(controller.signal), 300)
     return () => { clearTimeout(t); controller.abort() }
   }, [fetchUsers])
-  useEffect(() => { setPage(1) }, [search, statusFilter, sort, order])
+  useEffect(() => { setPage(1) }, [search, classLevel, statusFilter, sort, order])
 
   async function doAction(uid: string, action: string, extra?: Record<string, string>) {
     setActionLoading(uid + action)
@@ -329,6 +331,11 @@ function RegisteredTable() {
           <option value="pending">Pending</option>
           <option value="suspended">Suspended</option>
           <option value="rejected">Rejected</option>
+        </select>
+        <select aria-label="Filter by academic level" value={classLevel} onChange={e => { setClassLevel(e.target.value); setPage(1) }}
+          className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+          <option value="">All Levels</option>
+          {ALL_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
         </select>
         <select
           value={`${sort}-${order}`}
@@ -467,35 +474,38 @@ function GuestTable() {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
+  const [classLevel, setClassLevel] = useState("")
   const [sort, setSort] = useState("last_active")
   const [order, setOrder] = useState("desc")
   const [confirmDelete, setConfirmDelete] = useState<GuestUser | null>(null)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
 
-  const fetchGuests = useCallback(async () => {
+  const fetchGuests = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
     try {
       const p = new URLSearchParams()
       if (search) p.set("search", search)
+      if (classLevel) p.set("classLevel", classLevel)
       p.set("sort", sort)
       p.set("order", order)
       p.set("page", String(page))
       p.set("pageSize", "20")
-      const res = await fetch(`/api/admin/guests?${p}`)
+      const res = await fetch(`/api/admin/guests?${p}`, { signal })
       if (res.ok) {
         const data = await res.json()
         setGuests(data.guests)
         setTotalCount(data.total)
       }
     } catch {}
-    setLoading(false)
-  }, [search, sort, order, page])
+    if (!signal?.aborted) setLoading(false)
+  }, [search, classLevel, sort, order, page])
 
   useEffect(() => {
-    const t = setTimeout(fetchGuests, 300)
-    return () => clearTimeout(t)
+    const controller = new AbortController()
+    const t = setTimeout(() => void fetchGuests(controller.signal), 300)
+    return () => { clearTimeout(t); controller.abort() }
   }, [fetchGuests])
-  useEffect(() => { setPage(1) }, [search, sort, order])
+  useEffect(() => { setPage(1) }, [search, classLevel, sort, order])
 
   async function doDelete(uid: string) {
     setActionLoading(uid)
@@ -544,6 +554,11 @@ function GuestTable() {
             className="w-full rounded-xl border border-border bg-background pl-9 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring/30"
           />
         </div>
+        <select aria-label="Filter by academic level" value={classLevel} onChange={e => { setClassLevel(e.target.value); setPage(1) }}
+          className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
+          <option value="">All Levels</option>
+          {ALL_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}
+        </select>
         <select
           value={`${sort}-${order}`}
           onChange={(e) => { const [s, o] = e.target.value.split("-"); setSort(s); setOrder(o) }}

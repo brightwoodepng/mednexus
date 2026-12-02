@@ -1,4 +1,6 @@
-import { academicAccessEnabled, canReadAcademicMcqModule, learnerAcademicLevel } from "@/lib/content-academic-levels"
+import { assessmentLevelsSql, canAccessAssessment, withAssessmentLevelsSql } from "@/lib/assessment-audience"
+import { validateContentLevels } from "@/lib/content-academic-levels"
+import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { getRequestAuth } from "@/lib/request-auth"
 import { ENTRANCE_LEVEL } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
@@ -20,6 +22,7 @@ function rowToAssessment(row: Record<string, unknown>) {
     id: row.id,
     title: row.title,
     moduleName: row.module_name,
+    classLevels: row.class_levels ?? null,
     questionIds: row.question_ids,
     questionCount: row.question_count,
     timeLimitMins: row.time_limit_mins,
@@ -48,7 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const projection = `id,title,module_name,question_ids,question_count,
       time_limit_mins,tries_allowed,pass_mark,
       ${assessmentGradingModeSql("mednexus_assessments")} AS grading_mode,
-      status,share_token,created_at`
+      status,share_token,created_at, ${assessmentLevelsSql("mednexus_assessments")} AS class_levels`
 
     if (canManageAssessments) {
       const res = await pool.query(`SELECT ${projection} FROM mednexus_assessments WHERE id = $1`, [id])
@@ -69,14 +72,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-    if (!canManageAssessments && academicAccessEnabled()) {
+    if (!canManageAssessments && (academicAccessEnabled() || row.class_levels !== null && row.class_levels !== undefined)) {
       const auth = await getRequestAuth(req, { allowGuest: true })
       const level = auth ? await learnerAcademicLevel(auth) : shareToken ? ENTRANCE_LEVEL : ""
-      if (!await canReadAcademicMcqModule(pool, row.module_name, level)) {
+      if (!await canAccessAssessment(pool, row, level)) {
         return NextResponse.json({ error: "Not found" }, { status: 404 })
       }
     }
-    const assessment = rowToAssessment(row)
+    const assessment = rowToAssessment(canManageAssessments ? row : { ...row, class_levels: null })
 
     const questions = await loadAssessmentQuestions(
       pool,
@@ -114,13 +117,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const values: unknown[] = []
     let i = 1
 
+    let snapshot = "question_snapshot"
     if (body.gradingMode !== undefined) {
       if (!isAssessmentGradingMode(body.gradingMode)) {
         return NextResponse.json({ error: "Invalid grading mode" }, { status: 400 })
       }
-      fields.push(`question_snapshot = ${assessmentSnapshotWithGradingSql("question_snapshot", `$${i++}`)}`)
+      snapshot = assessmentSnapshotWithGradingSql(snapshot, `$${i++}`)
       values.push(body.gradingMode)
     }
+
+    if (body.classLevels !== undefined) {
+      const levels = validateContentLevels(body.classLevels)
+      if (!levels?.length) return NextResponse.json({ error: "Choose at least one academic level." }, { status: 400 })
+      snapshot = withAssessmentLevelsSql(snapshot, `$${i++}`)
+      values.push(JSON.stringify(levels))
+    }
+    if (snapshot !== "question_snapshot") fields.push(`question_snapshot = ${snapshot}`)
 
     if (body.status !== undefined) { fields.push(`status = $${i++}`); values.push(body.status) }
     if (body.title !== undefined) { fields.push(`title = $${i++}`); values.push(body.title) }
@@ -146,11 +158,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         }
       }
       const before = await client.query<{ title:string; status:string }>("SELECT title,status FROM mednexus_assessments WHERE id=$1 FOR UPDATE", [id])
-      await client.query(`UPDATE mednexus_assessments SET ${fields.join(", ")} WHERE id = $${i}`, values)
+      const updated = await client.query(`UPDATE mednexus_assessments SET ${fields.join(", ")} WHERE id = $${i} RETURNING ${assessmentLevelsSql("mednexus_assessments")} AS class_levels`, values)
+      if (!updated.rowCount) {
+        await client.query("ROLLBACK")
+        return NextResponse.json({ error: "Assessment not found" }, { status: 404 })
+      }
+      const targetLevels = updated.rows[0]?.class_levels
+      if (body.classLevels !== undefined) {
+        await client.query(
+          "UPDATE mednexus_notifications SET audience='LEVEL', audience_value=$2::jsonb WHERE id=$1",
+          [`assessment-live-${id}`, JSON.stringify(targetLevels)],
+        )
+      }
       if (body.status === "live" && before.rows[0]?.status !== "live") await client.query(
         `INSERT INTO mednexus_notifications (id,title,body,type,admin_only,audience,audience_value,action_url,action_label,created_by)
-         VALUES ($1,$2,$3,'reminder',FALSE,'STUDENTS','[]','/?hub=assessments','Open assessments',$4) ON CONFLICT (id) DO NOTHING`,
-        [`assessment-live-${id}`, "New assessment available", `${before.rows[0]?.title ?? "An assessment"} is now open.`, admin.uid],
+         VALUES ($1,$2,$3,'reminder',FALSE,$5,$6::jsonb,'/?hub=assessments','Open assessments',$4) ON CONFLICT (id) DO NOTHING`,
+        [`assessment-live-${id}`, "New assessment available", `${before.rows[0]?.title ?? "An assessment"} is now open.`, admin.uid, targetLevels ? "LEVEL" : "STUDENTS", JSON.stringify(targetLevels ?? [])],
       )
       await auditAdmin(client, admin.uid, "update", "assessment", id, body)
       await client.query("COMMIT")

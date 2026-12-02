@@ -1,4 +1,6 @@
-import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
+import { assessmentAudienceSql, assessmentLevelsSql } from "@/lib/assessment-audience"
+import { validateContentLevels } from "@/lib/content-academic-levels"
+import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { auditAdmin, getPlatformSettings } from "@/lib/platform-settings"
@@ -18,6 +20,7 @@ function rowToAssessment(row: Record<string, unknown>) {
     id: row.id,
     title: row.title,
     moduleName: row.module_name,
+    classLevels: row.class_levels ?? null,
     questionIds: row.question_ids,
     questionCount: row.question_count,
     timeLimitMins: row.time_limit_mins,
@@ -49,11 +52,11 @@ export async function GET(req: NextRequest) {
     const admin = await requireAdminRequest(req, "manage_assessments")
     const canManageAssessments = Boolean(admin)
     const auth = canManageAssessments ? admin : await getRequestAuth(req, { allowGuest: true })
-    const academicLevel = !canManageAssessments && academicAccessEnabled() ? await learnerAcademicLevel(auth && "isGuest" in auth ? auth : null) : null
+    const academicLevel = !canManageAssessments && (academicAccessEnabled() || auth !== null) ? await learnerAcademicLevel(auth && "isGuest" in auth ? auth : null) : null
     const { page, pageSize, offset } = boundedPagination(req.nextUrl.searchParams)
     const result = await pool.query(
       `SELECT
-        a.id, a.title, a.module_name, a.question_count, a.time_limit_mins,
+        a.id, a.title, a.module_name, CASE WHEN $1::boolean THEN ${assessmentLevelsSql("a")} END AS class_levels, a.question_count, a.time_limit_mins,
         a.tries_allowed, a.pass_mark, ${assessmentGradingModeSql("a")} AS grading_mode, a.status,
         CASE WHEN $1::boolean THEN a.share_token ELSE NULL END AS share_token,
         a.created_at,
@@ -73,7 +76,7 @@ export async function GET(req: NextRequest) {
            AND submitted_at IS NOT NULL
        ) attempts ON $2 <> ''
        WHERE ($1::boolean OR a.status = 'live')
-         AND ${mcqAcademicAccess("jsonb_build_object('module', a.module_name)", '$5')}
+         AND ${assessmentAudienceSql("a", "$5", "$1")}
        ORDER BY a.created_at DESC
        LIMIT $3 OFFSET $4`,
       [canManageAssessments, auth?.uid ?? "", pageSize, offset, academicLevel],
@@ -119,6 +122,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { title, moduleName, questionCount, timeLimitMins, triesAllowed, passMark } = body
     const gradingMode = body.gradingMode ?? "standard"
+    const classLevels = validateContentLevels(body.classLevels)
+    if (!classLevels?.length) return NextResponse.json({ error: "Choose at least one academic level." }, { status: 400 })
 
     if (!title?.trim() || !moduleName?.trim()) {
       return NextResponse.json({ error: "title and moduleName are required" }, { status: 400 })
@@ -167,7 +172,7 @@ export async function POST(req: NextRequest) {
          jsonb_agg(question->>'id'),
          jsonb_agg(question) || jsonb_build_array(jsonb_build_object(
            '_mednexusAssessment', jsonb_build_object('gradingMode', $8::text)
-         )),
+         ), jsonb_build_object('_mednexusAssessmentAudience', $10::jsonb)),
          COUNT(*)::int,$5,$6,$7,'offline',$9
        FROM selected
        HAVING COUNT(*) > 0
@@ -179,6 +184,7 @@ export async function POST(req: NextRequest) {
           Number(passMark) || settings.assessmentDefaultPassMark,
           gradingMode,
           shareToken,
+          JSON.stringify(classLevels),
         ],
       )
       if (!created.rows.length) {
