@@ -188,10 +188,28 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
           {!correct.size && <p className="text-sm text-muted-foreground">An answer key is not available for this question.</p>}
           <section className="space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
             <h2><button type="button" onClick={() => setExplanationOpen(!explanationOpen)} aria-expanded={explanationOpen} aria-controls="review-explanation" className="flex min-h-11 w-full items-center justify-between gap-3 text-left font-bold">Explanation<ChevronDown size={18} className={explanationOpen ? "rotate-180" : ""} /></button></h2>
-            {explanationOpen && <div id="review-explanation" className="space-y-4">
-            {question.explanation ? Object.entries({ "Learning objective": question.explanation.objective, "Explanation": question.explanation.details, "Why other options are incorrect": question.explanation.incorrectReasoning }).map(([label, text]) => text ? <div key={label}><h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">{label}</h3><RichText content={text} /></div> : null) : <p className="text-sm text-muted-foreground">An explanation is not available for this question.</p>}
-            <Media items={(question.media ?? []).filter(m => m.placement === "explanation")} />
-            </div>}
+            {explanationOpen && (
+              <div id="review-explanation" className="space-y-4">
+                {question.explanation ? (
+                  <>
+                    {question.explanation.objective && (
+                      <div>
+                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">Learning objective</h3>
+                        <RichText content={question.explanation.objective} />
+                      </div>
+                    )}
+                    {question.explanation.details && <RichText content={question.explanation.details} />}
+                    {question.explanation.incorrectReasoning && (
+                      <div>
+                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">Why other options are incorrect</h3>
+                        <RichText content={question.explanation.incorrectReasoning} />
+                      </div>
+                    )}
+                  </>
+                ) : <p className="text-sm text-muted-foreground">An explanation is not available for this question.</p>}
+                <Media items={(question.media ?? []).filter(m => m.placement === "explanation")} />
+              </div>
+            )}
           </section>
         </article>
       </main>
