@@ -1,9 +1,11 @@
 "use client"
 
+import { ALL_LEVELS } from "@/lib/levels"
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { AlertTriangle, CheckCircle2, ChevronDown, Copy, Download, Filter, Grid2X2, ImageIcon, List, Loader2, Move, Plus, RefreshCw, Search, SquarePen, Tags, Trash2, Upload, X } from "lucide-react"
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, Download, Filter, Grid2X2, ImageIcon, List, Loader2, Move, Plus, Search, SquarePen, Tags, Trash2, Upload, X } from "lucide-react"
 import type { Question } from "@/lib/types"
 
 type ManagedStatus = "draft" | "review" | "live" | "offline" | "archived"
@@ -14,12 +16,12 @@ type ModuleCategory = { module: string; count: number; statusCounts: StatusCount
 type CategoryScope = { module: string; subject?: string; count: number; statusCounts: StatusCounts }
 type ListResponse = { questions: ManagedQuestion[]; pagination: { page: number; pageSize: number; total: number; pages: number }; filters: { modules: string[]; subjects: string[]; categories: ModuleCategory[] }; counts: StatusCounts; updatedAt: string | null }
 type Layout = "grid" | "list"
-type Filters = { search: string; moduleName: string; subject: string; status: string; media: string; issues: boolean; sort: string }
+type Filters = { classLevel: string; search: string; moduleName: string; subject: string; status: string; media: string; issues: boolean; sort: string }
 type SavedView = { name: string; filters: Filters }
 
 const statuses: ManagedStatus[] = ["live", "draft", "review", "offline", "archived"]
 const emptyData: ListResponse = { questions: [], pagination: { page: 1, pageSize: 18, total: 0, pages: 1 }, filters: { modules: [], subjects: [], categories: [] }, counts: {}, updatedAt: null }
-const emptyFilters: Filters = { search: "", moduleName: "", subject: "", status: "", media: "", issues: false, sort: "updated-desc" }
+const emptyFilters: Filters = { classLevel: "", search: "", moduleName: "", subject: "", status: "", media: "", issues: false, sort: "updated-desc" }
 const preferenceKey = "mednexus.admin.mcq-manager-preferences.v1"
 const statusStyles: Record<string, string> = { live: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", draft: "bg-amber-500/10 text-amber-700 dark:text-amber-300", review: "bg-sky-500/10 text-sky-700 dark:text-sky-300", offline: "bg-slate-500/10 text-slate-600 dark:text-slate-300", archived: "bg-rose-500/10 text-rose-700 dark:text-rose-300" }
 
@@ -66,6 +68,7 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
     const controller = new AbortController(); requestRef.current = controller
     setLoading(true); setError("")
     const params = new URLSearchParams({ page: String(page), pageSize: "18", sort: filters.sort })
+    if (filters.classLevel) params.set("classLevel", filters.classLevel)
     if (filters.search.trim()) params.set("search", filters.search.trim())
     if (filters.moduleName) params.set("module", filters.moduleName)
     if (filters.subject) params.set("subject", filters.subject)
@@ -86,7 +89,7 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
 
   const allShownSelected = data.questions.length > 0 && data.questions.every(question => selected.has(question.id))
   const selectionCount = scope?.count ?? selected.size
-  const activeFilterCount = Number(Boolean(filters.search)) + Number(Boolean(filters.moduleName)) + Number(Boolean(filters.subject)) + Number(Boolean(filters.status)) + Number(Boolean(filters.media)) + Number(filters.issues)
+  const activeFilterCount = Number(Boolean(filters.classLevel)) + Number(Boolean(filters.search)) + Number(Boolean(filters.moduleName)) + Number(Boolean(filters.subject)) + Number(Boolean(filters.status)) + Number(Boolean(filters.media)) + Number(filters.issues)
   const exportUrl = useMemo(() => {
     const params = new URLSearchParams({ bank: "mcq", format: "json" })
     if (scope) { params.set("module", scope.module); if (scope.subject) params.set("discipline", scope.subject) }
@@ -96,7 +99,7 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
 
   function toggle(id: string) { setScope(null); setSelected(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next }) }
   function selectShown() { setScope(null); setSelected(allShownSelected ? new Set() : new Set(data.questions.map(question => question.id))) }
-  function clearFilters() { setFilters(emptyFilters); setPage(1) }
+  function clearFilters() { setFilters(current => ({ ...emptyFilters, classLevel: current.classLevel })); setPage(1) }
   function selectCategory() {
     const category = data.filters.categories.find(item => item.module === scopeModule)
     if (!category) return
@@ -132,7 +135,7 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
   }
 
   const summaryItems: Array<[string, number, () => void, boolean]> = [
-    ["All", ["live", "draft", "review", "offline"].reduce((sum, key) => sum + Number(data.counts[key] ?? 0), 0), clearFilters, activeFilterCount === 0],
+    ["All", ["live", "draft", "review", "offline"].reduce((sum, key) => sum + Number(data.counts[key] ?? 0), 0), clearFilters, activeFilterCount === Number(Boolean(filters.classLevel))],
     ["Live", data.counts.live ?? 0, () => { clearFilters(); setFilter("status", "live") }, filters.status === "live"],
     ["Drafts", data.counts.draft ?? 0, () => { clearFilters(); setFilter("status", "draft") }, filters.status === "draft"],
     ["In review", data.counts.review ?? 0, () => { clearFilters(); setFilter("status", "review") }, filters.status === "review"],
@@ -151,9 +154,15 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
     <section className="rounded-xl border border-border bg-card shadow-sm">
       <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
         <div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16}/><input value={filters.search} onChange={event => setFilter("search", event.target.value)} placeholder="Search questions, modules, disciplines or tags" className="h-11 w-full rounded-xl border border-border bg-background pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary/30"/></div>
-        <div className="grid grid-cols-2 gap-2 sm:flex"><button onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold lg:hidden"><Filter size={16}/>Filters{activeFilterCount > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{activeFilterCount}</span>}<ChevronDown size={14}/></button><button onClick={() => void load()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold"><RefreshCw size={16}/>Refresh</button><button onClick={onOpenImporter} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold"><Upload size={16}/>Import</button><button onClick={() => void createQuestion()} disabled={saving} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{saving ? <Loader2 className="animate-spin" size={16}/> : <Plus size={16}/>}New question</button></div>
+        <div className="grid grid-cols-2 gap-2 sm:flex"><button onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold"><Filter size={16}/>Filters{activeFilterCount > 0 && <span className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{activeFilterCount}</span>}<ChevronDown size={14}/></button><select aria-label="Filter MCQs by academic level" value={filters.classLevel || ""} onChange={event => {
+          requestRef.current?.abort(); setData(emptyData); setLoading(true)
+          setFilters(current => ({ ...current, classLevel: event.target.value, moduleName: "", subject: "" }))
+          setScope(null); setScopeModule(""); setScopeSubject(""); setSelected(new Set()); setPage(1)
+        }} className="h-11 min-w-0 rounded-xl border border-border bg-background px-3 text-sm font-semibold">
+          <option value="">All levels</option>{ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
+        </select><button onClick={onOpenImporter} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border px-3 text-sm font-semibold"><Upload size={16}/>Import</button><button onClick={() => void createQuestion()} disabled={saving} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{saving ? <Loader2 className="animate-spin" size={16}/> : <Plus size={16}/>}New question</button></div>
       </div>
-      <div className={`${filtersOpen ? "grid" : "hidden"} gap-2 border-b border-border p-3 sm:grid-cols-2 lg:grid xl:grid-cols-6`}>
+      <div className={`${filtersOpen ? "grid" : "hidden"} gap-3 border-b border-border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-3`}>
         <select value={filters.moduleName} onChange={event => setFilter("moduleName", event.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm"><option value="">All modules</option>{data.filters.modules.map(item => <option key={item}>{item}</option>)}</select>
         <select value={filters.subject} onChange={event => setFilter("subject", event.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm"><option value="">All disciplines</option>{data.filters.subjects.map(item => <option key={item}>{item}</option>)}</select>
         <select value={filters.status} onChange={event => setFilter("status", event.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm"><option value="">Active statuses</option><option value="live">Live</option><option value="draft">Draft</option><option value="review">In review</option><option value="offline">Offline</option><option value="archived">Archived</option></select>
@@ -161,7 +170,7 @@ export function McqModernWorkspace({ onOpenImporter }: { onOpenImporter: () => v
         <select value={filters.sort} onChange={event => setFilter("sort", event.target.value)} className="h-10 rounded-lg border border-border bg-background px-3 text-sm"><option value="updated-desc">Recently updated</option><option value="updated-asc">Oldest updated</option><option value="module">Module</option><option value="stem">Question stem</option></select>
         <button onClick={clearFilters} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border text-sm font-medium"><X size={15}/>Clear</button>
       </div>
-      {(activeFilterCount > 0 || savedViews.length > 0) && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">{filters.issues && <button onClick={() => setFilter("issues", false)} className="rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-800 dark:text-amber-200">Needs attention ×</button>}{filters.status && <button onClick={() => setFilter("status", "")} className="rounded-full bg-primary/10 px-2.5 py-1 text-primary">{filters.status} ×</button>}{activeFilterCount > 0 && <button onClick={saveView} className="rounded-full border border-border px-2.5 py-1 font-semibold">Save view</button>}{savedViews.map(view => <span key={view.name} className="inline-flex overflow-hidden rounded-full border border-border"><button onClick={() => setFilters(view.filters)} className="px-2.5 py-1 font-semibold">{view.name}</button><button onClick={() => setSavedViews(items => items.filter(item => item.name !== view.name))} aria-label={`Delete ${view.name} view`} className="border-l border-border px-1.5"><X size={11}/></button></span>)}</div>}
+      {(activeFilterCount > 0 || savedViews.length > 0) && <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">{filters.issues && <button onClick={() => setFilter("issues", false)} className="rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-800 dark:text-amber-200">Needs attention ×</button>}{filters.status && <button onClick={() => setFilter("status", "")} className="rounded-full bg-primary/10 px-2.5 py-1 text-primary">{filters.status} ×</button>}{activeFilterCount > 0 && <button onClick={saveView} className="rounded-full border border-border px-2.5 py-1 font-semibold">Save view</button>}{savedViews.map(view => <span key={view.name} className="inline-flex overflow-hidden rounded-full border border-border"><button onClick={() => { setScope(null); setFilters({ ...emptyFilters, ...view.filters }) }} className="px-2.5 py-1 font-semibold">{view.name}</button><button onClick={() => setSavedViews(items => items.filter(item => item.name !== view.name))} aria-label={`Delete ${view.name} view`} className="border-l border-border px-1.5"><X size={11}/></button></span>)}</div>}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"><label className="inline-flex items-center gap-2"><input type="checkbox" checked={allShownSelected} onChange={selectShown}/><span>Select page</span></label><span className="text-muted-foreground">{data.pagination.total} questions · {selectionCount} selected{data.updatedAt ? ` · Updated ${new Date(data.updatedAt).toLocaleString()}` : ""}</span><div className="flex items-center gap-2"><div className="inline-flex rounded-lg border border-border p-0.5"><button onClick={() => setLayout("grid")} aria-label="Grid view" aria-pressed={layout === "grid"} className={`rounded-md p-2 ${layout === "grid" ? "bg-muted text-primary" : "text-muted-foreground"}`}><Grid2X2 size={15}/></button><button onClick={() => setLayout("list")} aria-label="List view" aria-pressed={layout === "list"} className={`rounded-md p-2 ${layout === "list" ? "bg-muted text-primary" : "text-muted-foreground"}`}><List size={15}/></button></div><button disabled={!selectionCount} onClick={() => setBulkOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 font-semibold disabled:opacity-40"><Filter size={15}/>Bulk actions</button></div></div>
       <div className="grid gap-2 border-t border-border p-3 sm:grid-cols-[1fr_1fr_auto]"><select value={scopeModule} onChange={event => { setScopeModule(event.target.value); setScopeSubject("") }} aria-label="Module to select" className="h-10 rounded-lg border border-border bg-background px-3 text-sm"><option value="">Select an entire module</option>{data.filters.categories.map(item => <option key={item.module} value={item.module}>{item.module} ({item.count})</option>)}</select><select value={scopeSubject} onChange={event => setScopeSubject(event.target.value)} disabled={!scopeModule} aria-label="Discipline to select" className="h-10 rounded-lg border border-border bg-background px-3 text-sm disabled:opacity-50"><option value="">All disciplines in module</option>{selectedCategory?.disciplines.map(item => <option key={item.subject} value={item.subject}>{item.subject} ({item.count})</option>)}</select><button disabled={!scopeModule} onClick={selectCategory} className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-40">Select category</button></div>
       {scope && <div role="status" className="flex flex-wrap items-center gap-2 border-t border-primary/20 bg-primary/5 px-3 py-2 text-xs"><strong>{scope.subject ? `${scope.module} / ${scope.subject}` : scope.module}: {scope.count} questions</strong>{statuses.map(status => Number(scope.statusCounts[status] ?? 0) > 0 && <span key={status} className={`rounded-full px-2 py-0.5 capitalize ${statusStyles[status]}`}>{status}: {scope.statusCounts[status]}</span>)}<button onClick={() => setScope(null)} className="ml-auto font-semibold text-primary">Clear selection</button></div>}

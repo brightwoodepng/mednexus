@@ -12,13 +12,21 @@ import {
 
 // ── Create Assessment Modal ────────────────────────────────────────────────────
 function AssessmentLevelOptions({ levels, onChange }: { levels: string[]; onChange: (levels: string[]) => void }) {
-  return <fieldset className="rounded-xl border border-border p-3">
-    <legend className="px-1 text-sm font-semibold">Academic levels</legend>
-    <div className="flex flex-wrap gap-3">{ALL_LEVELS.map(level => <label key={level} className="flex items-center gap-1.5 text-sm">
-      <input type="checkbox" checked={levels.includes(level)} onChange={e => onChange(e.target.checked ? [...levels, level] : levels.filter(value => value !== level))} />
-      {level}
-    </label>)}</div>
-  </fieldset>
+  return <details className="rounded-xl border border-border bg-background">
+    <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold">
+      Academic levels <span className="ml-2 font-normal text-muted-foreground">{levels.length ? levels.join(", ") : "Choose levels"}</span>
+    </summary>
+    <div className="space-y-2 border-t border-border p-3">
+      <label className="flex items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" checked={ALL_LEVELS.every(level => levels.includes(level))} onChange={e => onChange(e.target.checked ? [...ALL_LEVELS] : [])} />
+        Select all levels
+      </label>
+      <div className="grid gap-2 sm:grid-cols-2">{ALL_LEVELS.map(level => <label key={level} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={levels.includes(level)} onChange={e => onChange(e.target.checked ? [...levels, level] : levels.filter(value => value !== level))} />
+        {level}
+      </label>)}</div>
+    </div>
+  </details>
 }
 
 type AssessmentDefaults = { questionCount: number; timeLimitMins: number; triesAllowed: number; passMark: number }

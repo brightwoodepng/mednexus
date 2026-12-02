@@ -18,7 +18,7 @@ describe("professional admin MCQ manager", () => {
     expect(workspace).not.toContain("Choose your management workspace")
   })
 
-  it("provides reliable filtering, saved views, layouts, refresh, and bulk workflows", async () => {
+  it("provides reliable filtering, saved views, layouts, academic levels, and bulk workflows", async () => {
     const manager = await read("components/admin/mcq-modern-workspace.tsx")
     expect(manager).toContain("requestRef.current?.abort()")
     expect(manager).toContain("The server returned an unreadable response")
@@ -28,7 +28,8 @@ describe("professional admin MCQ manager", () => {
     expect(manager).toContain('aria-label="Grid view"')
     expect(manager).toContain('aria-label="List view"')
     expect(manager).toContain("Recently updated")
-    expect(manager).toContain("Refresh")
+    expect(manager).toContain('params.set("classLevel", filters.classLevel)')
+    expect(manager).not.toContain(">Refresh</button>")
     expect(manager).toContain('bulk("move"')
     expect(manager).toContain('bulk("tags"')
     expect(manager).toContain("Export selected")

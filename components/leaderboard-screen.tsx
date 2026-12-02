@@ -1,5 +1,6 @@
 "use client"
 
+import { ALL_LEVELS } from "@/lib/levels"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowRight, Crown, Medal, Trophy } from "lucide-react"
 import { useApp } from "@/contexts/app-context"
@@ -9,11 +10,10 @@ import type { LeaderboardEntry } from "@/components/public-profile-modal"
 import type { Screen } from "@/lib/view"
 import { CosmeticHighlight, getCosmeticPresentation } from "@/components/cosmetics"
 
-type RankingTab = "season" | "weekly" | "monthly" | "alltime"
+type RankingTab = "weekly" | "monthly" | "alltime"
 type RankingScope = "class" | "everyone"
 type LeaderboardErrorCode = "ECONOMY_SEASON_MISSING" | "ECONOMY_SCHEMA_NOT_READY" | "LEADERBOARD_DATA_INVALID" | "CLASS_LEVEL_REQUIRED"
 type LeaderboardScreenProps = { onNavigate?: (screen: Screen) => void }
-type ActiveSeason = { id: string; name: string; startsAt: string }
 
 const ranges: Array<{ id: RankingTab; label: string; description: string }> = [
   { id: "weekly", label: "Weekly", description: "XP earned since Monday" },
@@ -193,11 +193,12 @@ function ViewerCard({ entry, onProfile, onStudy }: { entry: LeaderboardEntry; on
 export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
   const { user } = useApp()
   const [tab, setTab] = useState<RankingTab>("monthly")
-  const [scope, setScope] = useState<RankingScope>("everyone")
+  const [audience, setAudience] = useState("everyone")
+  const canChooseClass = user?.serverRole === "ADMIN" || user?.serverRole === "SUPER_ADMIN"
+  const selectedAudience = canChooseClass || audience === "class" ? audience : "everyone"
   const latestRequest = useRef<AbortController | null>(null)
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   const [viewerEntry, setViewerEntry] = useState<LeaderboardEntry | null>(null)
-  const [activeSeason, setActiveSeason] = useState<ActiveSeason | null>(null)
   const [selected, setSelected] = useState<LeaderboardEntry | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -209,7 +210,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
     }
   }, [])
 
-  const fetchData = useCallback(async (range: RankingTab, audience: RankingScope) => {
+  const fetchData = useCallback(async (range: RankingTab, classSelection: string) => {
     latestRequest.current?.abort()
     const controller = new AbortController()
     latestRequest.current = controller
@@ -222,8 +223,11 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       const headers: Record<string, string> = {}
       if (sessionToken) headers["x-session-token"] = sessionToken
       else if (guestToken) headers["x-guest-token"] = guestToken
-      const response = await fetch(`/api/leaderboard?tab=${range}&scope=${audience}`, { headers, signal: controller.signal })
-      const body = await response.json().catch(() => ({})) as { entries?: LeaderboardEntry[]; viewerEntry?: LeaderboardEntry | null; season?: ActiveSeason; code?: LeaderboardErrorCode }
+      const scope: RankingScope = classSelection === "everyone" ? "everyone" : "class"
+      const params = new URLSearchParams({ tab: range, scope })
+      if (scope === "class" && classSelection !== "class") params.set("classLevel", classSelection)
+      const response = await fetch(`/api/leaderboard?${params}`, { headers, signal: controller.signal })
+      const body = await response.json().catch(() => ({})) as { entries?: LeaderboardEntry[]; viewerEntry?: LeaderboardEntry | null; code?: LeaderboardErrorCode }
       if (!response.ok) {
         if (response.status === 401) throw new Error("AUTH_EXPIRED")
         throw new Error(body.code ?? "UNKNOWN")
@@ -231,7 +235,6 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       if (controller.signal.aborted) return
       setEntries(body.entries ?? [])
       setViewerEntry(body.viewerEntry ?? null)
-      if (body.season) setActiveSeason(body.season)
     } catch (cause) {
       if (controller.signal.aborted) return
       const code = cause instanceof Error ? cause.message : "UNKNOWN"
@@ -250,9 +253,9 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
   }, [])
 
   useEffect(() => {
-    void fetchData(tab, scope)
+    void fetchData(tab, selectedAudience)
     return () => latestRequest.current?.abort()
-  }, [fetchData, tab, scope])
+  }, [fetchData, tab, selectedAudience, user?.classLevel])
 
   const currentRange = ranges.find((range) => range.id === tab) ?? { description: "XP earned in the active season" }
   const selectedIndex = ranges.findIndex((range) => range.id === tab)
@@ -264,15 +267,17 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
     <div className="mx-auto max-w-3xl space-y-5 overflow-x-hidden pb-44 md:pb-10">
       {showDiagnostic && <CosmeticPerformanceDiagnostic />}
       {!showDiagnostic && <>
-      <header className="hidden text-center md:block"><div className="flex items-center justify-center gap-2"><Trophy className="text-primary" size={22} aria-hidden/><h1 className="text-xl font-black text-foreground sm:text-2xl">Rankings</h1></div><p className="mt-1 text-sm text-muted-foreground">{tab === "season" && activeSeason ? `${activeSeason.name} · ${currentRange.description}` : currentRange.description}</p></header>
-      <p className="text-center text-xs text-muted-foreground md:hidden">{tab === "season" && activeSeason ? `${activeSeason.name} · ${currentRange.description}` : currentRange.description}</p>
+      <header className="hidden text-center md:block"><div className="flex items-center justify-center gap-2"><Trophy className="text-primary" size={22} aria-hidden/><h1 className="text-xl font-black text-foreground sm:text-2xl">Rankings</h1></div><p className="mt-1 text-sm text-muted-foreground">{currentRange.description}</p></header>
+      <p className="text-center text-xs text-muted-foreground md:hidden">{currentRange.description}</p>
 
-      <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Ranking audience">
-        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={scope === "class"} onClick={() => { if (tab === "season") setTab("monthly"); setScope("class") }}>My Class</button>
-        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={scope === "everyone" && tab !== "season"} onClick={() => { if (tab === "season") setTab("monthly"); setScope("everyone") }}>Everyone</button>
-        <button type="button" className="rounded-xl border px-4 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground" aria-pressed={tab === "season"} onClick={() => { setScope("everyone"); setTab("season") }}>Season standings</button>
-      </div>
-
+      <label className="mx-auto flex max-w-sm items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold">
+        Rank against
+        <select className="min-w-0 flex-1 rounded-lg bg-muted px-3 py-2" value={selectedAudience} onChange={event => setAudience(event.target.value)}>
+          <option value="everyone">Everyone</option>
+          <option value="class">My Class</option>
+          {canChooseClass && ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
+        </select>
+      </label>
       <div className="relative grid grid-cols-3 rounded-2xl bg-muted p-1" role="tablist" aria-label="Ranking period">
         {selectedIndex >= 0 && <span className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-card shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(${selectedIndex * 100}%)` }} aria-hidden />}
         {ranges.map((range) => <button key={range.id} type="button" role="tab" aria-selected={tab === range.id} onClick={() => setTab(range.id)} className={"relative z-10 min-h-11 rounded-xl px-1 text-xs font-bold transition-colors sm:text-sm " + (tab === range.id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>{range.label}</button>)}
@@ -283,7 +288,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
         {Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-[72px] animate-pulse rounded-2xl bg-muted" />)}
       </div>}
 
-      {!loading && error && <div className="flex flex-col items-center gap-4 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-muted-foreground" size={38}/><p className="text-sm text-muted-foreground">{error}</p><button onClick={() => void fetchData(tab, scope)} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground">Retry</button></div>}
+      {!loading && error && <div className="flex flex-col items-center gap-4 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-muted-foreground" size={38}/><p className="text-sm text-muted-foreground">{error}</p><button onClick={() => void fetchData(tab, selectedAudience)} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground">Retry</button></div>}
 
       {!loading && !error && entries.length === 0 && <div className="flex flex-col items-center gap-3 rounded-3xl border border-border bg-card py-16 text-center"><Trophy className="text-primary" size={46}/><h2 className="font-bold">No rankings yet</h2><p className="max-w-sm px-5 text-sm text-muted-foreground">Start answering questions to become the first learner on this leaderboard.</p>{onNavigate && <button onClick={() => onNavigate("modules")} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground">Start studying <ArrowRight size={16}/></button>}</div>}
 
@@ -309,7 +314,7 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       </>}
 
       {showViewer && viewerEntry && <ViewerCard entry={viewerEntry} onProfile={() => setSelected(viewerEntry)} onStudy={() => onNavigate?.("modules")} />}
-      {selected && <PublicProfileModal entry={selected} npLabel={tab === "alltime" ? "Lifetime XP" : tab === "season" ? "Season XP" : tab === "weekly" ? "Weekly XP" : "Monthly XP"} onClose={() => setSelected(null)} />}
+      {selected && <PublicProfileModal entry={selected} npLabel={tab === "alltime" ? "Lifetime XP" : tab === "weekly" ? "Weekly XP" : "Monthly XP"} onClose={() => setSelected(null)} />}
       </>}
     </div>
   )
