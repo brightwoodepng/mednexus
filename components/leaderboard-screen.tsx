@@ -1,8 +1,9 @@
 "use client"
 
+import { Select } from "@base-ui/react/select"
 import { ALL_LEVELS } from "@/lib/levels"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowRight, ChevronDown, Crown, Medal, Trophy } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, Crown, Medal, Trophy } from "lucide-react"
 import { useApp } from "@/contexts/app-context"
 import { STORE_ITEMS, TITLE_LABELS, getCosmeticAccessibleLabel } from "@/lib/economy"
 import { PublicProfileModal } from "@/components/public-profile-modal"
@@ -191,11 +192,20 @@ function ViewerCard({ entry, onProfile, onStudy }: { entry: LeaderboardEntry; on
 }
 
 export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
-  const { user } = useApp()
+  const { user, authReady } = useApp()
   const [tab, setTab] = useState<RankingTab>("monthly")
-  const [audience, setAudience] = useState("everyone")
+  const [audience, setAudience] = useState<string | null>(null)
   const canChooseClass = user?.serverRole === "ADMIN" || user?.serverRole === "SUPER_ADMIN"
-  const selectedAudience = canChooseClass || audience === "class" ? audience : "everyone"
+  const hasClass = user?.role === "user" && Boolean(user.classLevel)
+  const defaultAudience = hasClass ? "class" : "everyone"
+  const selectedAudience = audience === "everyone" || (audience === "class" && hasClass) || (audience && canChooseClass)
+    ? audience
+    : defaultAudience
+  const audiences = [
+    ...(hasClass ? [{ value: "class", label: "My Class" }] : []),
+    { value: "everyone", label: "Everyone" },
+    ...(canChooseClass ? ALL_LEVELS.map(level => ({ value: level, label: level })) : []),
+  ]
   const latestRequest = useRef<AbortController | null>(null)
   const [entries, setEntries] = useState<LeaderboardEntry[]>([])
   const [viewerEntry, setViewerEntry] = useState<LeaderboardEntry | null>(null)
@@ -253,9 +263,10 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
   }, [])
 
   useEffect(() => {
+    if (!authReady) return
     void fetchData(tab, selectedAudience)
     return () => latestRequest.current?.abort()
-  }, [fetchData, tab, selectedAudience, user?.classLevel])
+  }, [authReady, fetchData, tab, selectedAudience, user?.classLevel])
 
   const currentRange = ranges.find((range) => range.id === tab) ?? { description: "XP earned in the active season" }
   const top3 = entries.slice(0, 3)
@@ -280,19 +291,29 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
             className="min-h-10 rounded-[10px] px-0.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-card aria-selected:text-primary aria-selected:shadow-sm sm:text-sm"
           >{range.label}</button>)}
         </div>
-        <div className="relative">
-          <select
-            aria-label="Rank against"
-            value={selectedAudience}
-            onChange={event => setAudience(event.target.value)}
-            className="h-11 w-[7rem] cursor-pointer appearance-none truncate rounded-xl border border-border bg-card pl-2.5 pr-6 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-[8.5rem] sm:text-sm"
+        <Select.Root items={audiences} value={selectedAudience} onValueChange={setAudience} modal={false}>
+          <Select.Trigger
+            aria-label="Ranking audience"
+            className="flex h-11 w-28 items-center justify-between gap-1 rounded-xl border border-primary/25 bg-primary/5 px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-32 sm:text-sm"
           >
-            <option value="everyone">Everyone</option>
-            <option value="class">My Class</option>
-            {canChooseClass && ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
-          </select>
-          <ChevronDown size={13} aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        </div>
+            <Select.Value className="min-w-0 truncate" />
+            <Select.Icon className="grid shrink-0 place-items-center rounded-md bg-primary/10 p-0.5 text-primary">
+              <ChevronDown size={13} aria-hidden />
+            </Select.Icon>
+          </Select.Trigger>
+          <Select.Portal>
+            <Select.Positioner align="end" sideOffset={6} alignItemWithTrigger={false} className="z-50">
+              <Select.Popup className="w-40 max-h-[var(--available-height)] overflow-auto rounded-xl border border-border bg-card p-1 text-card-foreground shadow-lg">
+                <Select.List>
+                  {audiences.map(({ value, label }) => <Select.Item key={value} value={value} className="flex min-h-10 cursor-default items-center justify-between gap-2 rounded-lg px-2.5 text-sm font-medium outline-none data-[highlighted]:bg-muted data-[selected]:text-primary">
+                    <Select.ItemText>{label}</Select.ItemText>
+                    <Select.ItemIndicator><Check size={15} aria-hidden /></Select.ItemIndicator>
+                  </Select.Item>)}
+                </Select.List>
+              </Select.Popup>
+            </Select.Positioner>
+          </Select.Portal>
+        </Select.Root>
       </div>
 
       {loading && <div className="space-y-5">
