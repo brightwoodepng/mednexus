@@ -2,7 +2,7 @@
 
 import { ALL_LEVELS } from "@/lib/levels"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowRight, Crown, Medal, Trophy } from "lucide-react"
+import { ArrowRight, ChevronDown, Crown, Medal, Trophy } from "lucide-react"
 import { useApp } from "@/contexts/app-context"
 import { STORE_ITEMS, TITLE_LABELS, getCosmeticAccessibleLabel } from "@/lib/economy"
 import { PublicProfileModal } from "@/components/public-profile-modal"
@@ -258,7 +258,6 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
   }, [fetchData, tab, selectedAudience, user?.classLevel])
 
   const currentRange = ranges.find((range) => range.id === tab) ?? { description: "XP earned in the active season" }
-  const selectedIndex = ranges.findIndex((range) => range.id === tab)
   const top3 = entries.slice(0, 3)
   const competitors = entries.slice(3)
   const showViewer = viewerEntry && !loading && !error
@@ -270,17 +269,30 @@ export function LeaderboardScreen({ onNavigate }: LeaderboardScreenProps) {
       <header className="hidden text-center md:block"><div className="flex items-center justify-center gap-2"><Trophy className="text-primary" size={22} aria-hidden/><h1 className="text-xl font-black text-foreground sm:text-2xl">Rankings</h1></div><p className="mt-1 text-sm text-muted-foreground">{currentRange.description}</p></header>
       <p className="text-center text-xs text-muted-foreground md:hidden">{currentRange.description}</p>
 
-      <label className="mx-auto flex max-w-sm items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold">
-        Rank against
-        <select className="min-w-0 flex-1 rounded-lg bg-muted px-3 py-2" value={selectedAudience} onChange={event => setAudience(event.target.value)}>
-          <option value="everyone">Everyone</option>
-          <option value="class">My Class</option>
-          {canChooseClass && ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
-        </select>
-      </label>
-      <div className="relative grid grid-cols-3 rounded-2xl bg-muted p-1" role="tablist" aria-label="Ranking period">
-        {selectedIndex >= 0 && <span className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-card shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(${selectedIndex * 100}%)` }} aria-hidden />}
-        {ranges.map((range) => <button key={range.id} type="button" role="tab" aria-selected={tab === range.id} onClick={() => setTab(range.id)} className={"relative z-10 min-h-11 rounded-xl px-1 text-xs font-bold transition-colors sm:text-sm " + (tab === range.id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>{range.label}</button>)}
+      <div className="mx-auto grid max-w-md grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+        <div className="grid min-w-0 grid-cols-3 rounded-xl bg-muted p-0.5" role="tablist" aria-label="Ranking period">
+          {ranges.map(range => <button
+            key={range.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === range.id}
+            onClick={() => setTab(range.id)}
+            className="min-h-10 rounded-[10px] px-0.5 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-card aria-selected:text-primary aria-selected:shadow-sm sm:text-sm"
+          >{range.label}</button>)}
+        </div>
+        <div className="relative">
+          <select
+            aria-label="Rank against"
+            value={selectedAudience}
+            onChange={event => setAudience(event.target.value)}
+            className="h-11 w-[7rem] cursor-pointer appearance-none truncate rounded-xl border border-border bg-card pl-2.5 pr-6 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-[8.5rem] sm:text-sm"
+          >
+            <option value="everyone">Everyone</option>
+            <option value="class">My Class</option>
+            {canChooseClass && ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
+          </select>
+          <ChevronDown size={13} aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        </div>
       </div>
 
       {loading && <div className="space-y-5">
