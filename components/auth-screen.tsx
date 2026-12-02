@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useApp } from "@/contexts/app-context"
-import { useTheme } from "@/contexts/theme-context"
+import { Palette } from "lucide-react"
 import { ThemeModal } from "@/components/theme-modal"
 import { ArrowRightIcon, StethoscopeIcon } from "@/components/icons"
 import { CLASS_LEVELS, ALL_LEVELS } from "@/lib/levels"
@@ -69,17 +69,11 @@ function LevelSelect({ id, value, onChange, required, levels = CLASS_LEVELS }: {
 // ── Brand ─────────────────────────────────────────────────────────────────────
 function Brand() {
   return (
-    <div className="mb-5 flex items-center justify-center gap-3">
-      <div className="relative">
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 scale-[1.4] rounded-2xl bg-primary/25 blur-xl auth-logo-glow"
-        />
-        <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg ring-1 ring-primary/20">
-          <StethoscopeIcon size={24} />
-        </div>
-      </div>
-      <h1 className="text-2xl font-bold leading-none tracking-tight">MedNexus</h1>
+    <div className="flex items-center gap-2.5">
+      <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+        <StethoscopeIcon size={22} />
+      </span>
+      <span className="text-xl font-bold tracking-tight">MedNexus</span>
     </div>
   )
 }
@@ -87,7 +81,7 @@ function Brand() {
 // ── Footer ────────────────────────────────────────────────────────────────────
 function Footer() {
   return (
-    <div className="mt-6 flex justify-center">
+    <div className="mt-4 flex justify-center">
       <a
         href="https://wa.me/233543982307"
         target="_blank"
@@ -119,7 +113,7 @@ function GuestForm({ onBack }: { onBack: () => void }) {
   return (
     <div>
       <BackButton onClick={onBack} />
-      <h2 id="auth-title" className="text-xl font-bold tracking-tight">Guest Access</h2>
+      <h1 id="auth-title" className="text-2xl font-bold tracking-tight">Guest Access</h1>
       <p className="mt-1.5 mb-6 text-sm text-muted-foreground leading-relaxed">
         Progress saves on this device only. Sign out to clear your session.
       </p>
@@ -296,86 +290,86 @@ function LoginFields({
   }
 
   return (
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-        <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-medium text-muted-foreground" htmlFor="login-index">Index Number</label>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-muted-foreground" htmlFor="login-index">Index Number</label>
+        <input
+          id="login-index"
+          ref={indexRef}
+          type="text"
+          autoComplete="username"
+          value={indexNumber}
+          onChange={(e) => { setIndexNumber(e.target.value); setError("") }}
+          placeholder="sm/sms/22/0092"
+          className="min-h-[52px] w-full rounded-xl border border-input bg-background/85 px-4 py-3 text-base outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-muted-foreground" htmlFor="login-pw">Password</label>
+        <div className="relative">
           <input
-            id="login-index"
-            ref={indexRef}
-            type="text"
-            autoComplete="username"
-            value={indexNumber}
-            onChange={(e) => { setIndexNumber(e.target.value); setError("") }}
-            placeholder="sm/sms/22/0092"
-            className="min-h-[52px] w-full rounded-xl border border-input bg-background/85 px-4 py-3 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
+            id="login-pw"
+            ref={passwordRef}
+            type={showPw ? "text" : "password"}
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => { setPassword(e.target.value); setError("") }}
+            placeholder="Your password"
+            className="min-h-[52px] w-full rounded-xl border border-input bg-background/85 px-4 py-3 pr-11 text-base outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-medium text-muted-foreground" htmlFor="login-pw">Password</label>
-          <div className="relative">
-            <input
-              id="login-pw"
-              ref={passwordRef}
-              type={showPw ? "text" : "password"}
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => { setPassword(e.target.value); setError("") }}
-              placeholder="Your password"
-              className="min-h-[52px] w-full rounded-xl border border-input bg-background/85 px-4 py-3 pr-11 text-sm outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/30"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPw((v) => !v)}
-              aria-label={showPw ? "Hide password" : "Show password"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <EyeIcon open={showPw} />
-            </button>
-          </div>
-        </div>
-
-        {error && <ErrorAlert message={error} />}
-
-        <button
-          type="submit"
-          disabled={loading || !indexNumber.trim() || !password.trim()}
-          className="auth-btn-primary mt-1 flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition-[background-color,box-shadow,opacity] disabled:opacity-50 disabled:shadow-none"
-        >
-          {loading ? "Signing in…" : "Log In"}
-          {!loading && <ArrowRightIcon size={15} />}
-        </button>
-
-        <button
-          type="button"
-          onClick={onOtp}
-          className="auth-link min-h-11 rounded-md px-2 text-center text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          Forgot password? Enter with OTP
-        </button>
-
-        {guestAccessEnabled && (
           <button
             type="button"
-            onClick={onGuest}
-            className="auth-btn-secondary flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition-[background-color,border-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            onClick={() => setShowPw((v) => !v)}
+            aria-label={showPw ? "Hide password" : "Show password"}
+            className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-xl text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" width={15} height={15}>
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
-              <line x1="17" x2="22" y1="8" y2="8"/>
-            </svg>
-            Continue as guest
+            <EyeIcon open={showPw} />
           </button>
-        )}
+        </div>
+      </div>
 
-        {registrationEnabled && (
-          <p className="text-center text-sm text-muted-foreground">
-            Don&apos;t have an account?{" "}
-            <button type="button" onClick={onRegister} className="auth-link min-h-11 rounded-md px-1 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
-              Create an account
-            </button>
-          </p>
-        )}
-      </form>
+      <button
+        type="button"
+        onClick={onOtp}
+        className="auth-link min-h-10 self-end rounded-md text-right text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        Forgot password? Enter with OTP
+      </button>
+
+      {error && <ErrorAlert message={error} />}
+
+      <button
+        type="submit"
+        disabled={loading || !indexNumber.trim() || !password.trim()}
+        className="auth-btn-primary mt-1 flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition-[background-color,box-shadow,opacity] disabled:opacity-50 disabled:shadow-none"
+      >
+        {loading ? "Signing in…" : "Log In"}
+        {!loading && <ArrowRightIcon size={15} />}
+      </button>
+
+      {guestAccessEnabled && (
+        <button
+          type="button"
+          onClick={onGuest}
+          className="auth-btn-secondary flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition-[background-color,border-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" width={15} height={15}>
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+            <line x1="17" x2="22" y1="8" y2="8"/>
+          </svg>
+          Continue as guest
+        </button>
+      )}
+
+      {registrationEnabled && (
+        <p className="text-center text-sm text-muted-foreground">
+          Don&apos;t have an account?{" "}
+          <button type="button" onClick={onRegister} className="auth-link min-h-11 rounded-md px-1 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+            Create an account
+          </button>
+        </p>
+      )}
+    </form>
   )
 }
 
@@ -549,65 +543,72 @@ export function AuthScreen({
   }, [guestAccessEnabled, registrationEnabled, view])
 
   return (
-    <main className="relative min-h-[100svh] overflow-x-hidden px-4 py-5 safe-area-inset sm:px-6 lg:px-10 lg:py-6">
-      <div aria-hidden="true" className="pointer-events-none absolute -left-32 top-1/3 h-96 w-96 rounded-full bg-primary/10 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -right-40 bottom-0 h-96 w-96 rounded-full bg-primary/10 blur-3xl" />
-
-      <div className="relative z-20 mx-auto flex w-full max-w-[1440px] justify-end">
+    <main className="safe-area-inset flex min-h-svh flex-col bg-background">
+      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+        <Brand />
         <button
           type="button"
           onClick={() => setThemeOpen(true)}
+          aria-label="Change theme"
           title="Change theme"
-          className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="flex size-11 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" width={13} height={13}>
-            <circle cx="12" cy="12" r="10"/>
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-          </svg>
-          Theme
+          <Palette size={18} aria-hidden="true" />
         </button>
-      </div>
+      </header>
 
-      <div className="relative mx-auto mt-3 flex min-h-[calc(100svh-5.75rem)] w-full max-w-[440px] items-center justify-center">
-        <div className="w-full pb-4">
-          <Brand />
-          <section className="glass-auth-card rounded-[2rem] p-5 shadow-xl sm:p-6" aria-labelledby="auth-title">
-            {view === "login" && (
-              <>
-                <div className="mb-5">
-                  <h2 id="auth-title" className="text-2xl font-bold tracking-tight">Welcome back</h2>
-                  <p className="mt-1.5 text-sm text-muted-foreground">Sign in to continue to your workspace.</p>
+      <div className="mx-auto flex w-full max-w-5xl flex-1 items-center px-5 py-6 sm:px-8 lg:py-10">
+        <div className="mx-auto grid w-full max-w-md gap-6 lg:max-w-none lg:grid-cols-[1fr_27rem] lg:gap-10">
+          <div className="relative hidden flex-col justify-end overflow-hidden rounded-[2rem] bg-primary p-10 text-primary-foreground lg:flex">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-24 grid size-80 place-items-center rounded-full border border-primary-foreground/20">
+              <div className="grid size-60 place-items-center rounded-full border border-primary-foreground/20">
+                <div className="size-40 rounded-full border border-primary-foreground/20" />
+              </div>
+            </div>
+            <div className="relative max-w-sm">
+              <p className="text-4xl font-bold leading-tight tracking-tight">Your medical study workspace</p>
+              <p className="mt-4 text-base leading-relaxed">Practise MCQs, revise theory, and track your progress.</p>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <section className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-8" aria-labelledby="auth-title">
+              {view === "login" && (
+                <>
+                  <div className="mb-5">
+                    <h1 id="auth-title" className="text-3xl font-bold tracking-tight">Welcome back</h1>
+                    <p className="mt-1.5 text-sm text-muted-foreground">Sign in with your index number.</p>
+                  </div>
+                  <LoginFields
+                    guestAccessEnabled={guestAccessEnabled}
+                    registrationEnabled={registrationEnabled}
+                    onGuest={() => setView("guest")}
+                    onRegister={() => setView("register")}
+                    onOtp={() => setView("otp")}
+                  />
+                </>
+              )}
+
+              {view === "guest" && guestAccessEnabled && <GuestForm onBack={() => setView("login")} />}
+
+              {view === "register" && registrationEnabled && (
+                <div>
+                  <BackButton onClick={() => setView("login")} />
+                  <h1 id="auth-title" className="text-2xl font-bold tracking-tight">Create your account</h1>
+                  <p className="mb-6 mt-1.5 text-sm text-muted-foreground">Save your progress and use MedNexus across devices.</p>
+                  <RegisterFields onRegistered={() => setView("login")} />
                 </div>
-                <LoginFields
-                  guestAccessEnabled={guestAccessEnabled}
-                  registrationEnabled={registrationEnabled}
-                  onGuest={() => setView("guest")}
-                  onRegister={() => setView("register")}
-                  onOtp={() => setView("otp")}
-                />
-              </>
-            )}
+              )}
 
-            {view === "guest" && guestAccessEnabled && <GuestForm onBack={() => setView("login")} />}
-
-            {view === "register" && registrationEnabled && (
-              <div>
-                <BackButton onClick={() => setView("login")} />
-                <h2 id="auth-title" className="text-xl font-bold tracking-tight">Create your account</h2>
-                <p className="mb-6 mt-1.5 text-sm text-muted-foreground">Save your progress and use MedNexus across devices.</p>
-                <RegisterFields onRegistered={() => setView("login")} />
-              </div>
-            )}
-
-            {view === "otp" && (
-              <div>
-                <h2 id="auth-title" className="text-xl font-bold tracking-tight">Reset access</h2>
-                <p className="mb-6 mt-1.5 text-sm text-muted-foreground">Request a one-time reset token, then use it to sign in.</p>
-                <OtpResetFields onBack={() => setView("login")} />
-              </div>
-            )}
-          </section>
-          <Footer />
+              {view === "otp" && (
+                <div>
+                  <h1 id="auth-title" className="text-2xl font-bold tracking-tight">Reset access</h1>
+                  <p className="mb-6 mt-1.5 text-sm text-muted-foreground">Request a one-time reset token, then use it to sign in.</p>
+                  <OtpResetFields onBack={() => setView("login")} />
+                </div>
+              )}
+            </section>
+            <Footer />
+          </div>
         </div>
       </div>
 
