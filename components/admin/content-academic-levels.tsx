@@ -21,7 +21,7 @@ export function AcademicLevelSelect({ value, onChange }: { value: string; onChan
   </label>
 }
 
-export function ContentAcademicLevels({ moduleName }: { moduleName?: string } = {}) {
+export function ContentAcademicLevels({ moduleName, onLevelsSaved }: { moduleName?: string; onLevelsSaved?: () => void } = {}) {
   const [groups, setGroups] = useState<Group[]>([])
   const [status, setStatus] = useState("Loading content groups…")
   const [saving, setSaving] = useState(false)
@@ -52,6 +52,7 @@ export function ContentAcademicLevels({ moduleName }: { moduleName?: string } = 
         body: JSON.stringify({ kind: group.kind, id: group.id, levels: group.levels }),
       })
       const data = await result.json().catch(() => ({}))
+      if (result.ok) onLevelsSaved?.()
       setStatus(result.ok ? `Saved levels for ${group.name}.` : data.error ?? "Could not save the academic levels.")
     } catch {
       setStatus("Could not save the academic levels.")
