@@ -87,6 +87,12 @@ describe("database transfer regressions", () => {
     expect(rooms).toContain("if (!row.is_player)")
   })
 
+  it("stops room polling after completion, closure, or expiration", () => {
+    const client = read("components/group-study/group-study-room.tsx")
+    expect(client).toMatch(/if \(roomUnavailable .*\["completed", "ended", "expired"\].*\) return\s+const poll = window.setInterval/)
+    expect(client).toContain('error.code === "ROOM_EXPIRED"')
+  })
+
   it("caches the legacy media schema check instead of querying it for every image", () => {
     const media = read("app/api/mcq/media/[id]/route.ts")
     expect(media).toContain("legacyDataColumnPromise")

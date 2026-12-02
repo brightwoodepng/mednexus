@@ -36,6 +36,15 @@ export function GroupStudyRoom({ pin }: { pin: string }) {
   const [viewedPosition, setViewedPosition] = useState<number | null>(null)
   const [now, setNow] = useState(Date.now())
   const roomRequestRef = useRef(0)
+  const currentState = useRef<RoomState | null>(null)
+  const lastFullRefresh = useRef(0)
+  const pollInFlight = useRef(false)
+  const [unavailablePin, setUnavailablePin] = useState<string | null>(null)
+  const applyRoomState = useCallback((next: RoomState) => {
+    currentState.current = next
+    lastFullRefresh.current = Date.now()
+    setState(next)
+  }, [])
 
   const act = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
     if (actionInFlight.current) return
@@ -45,25 +54,40 @@ export function GroupStudyRoom({ pin }: { pin: string }) {
     try {
       const next = await multiplayerApi<RoomState>(`/api/group-study/${pin}`, { method: "POST", body: JSON.stringify({ action, ...(viewedPosition === null ? {} : { questionPosition: viewedPosition }), ...extra }) })
       if (["next", "previous", "start"].includes(action)) setViewedPosition(null)
-      setState(next)
+      applyRoomState(next)
       if (action === "submit" || (action === "next" && next.room.phase === "completed")) void refreshEconomy()
       return next
     } catch (error) { setError(error instanceof Error ? error.message : "Unable to update the room"); throw error } finally { actionInFlight.current = false; setBusy(false) }
-  }, [pin, refreshEconomy, viewedPosition])
+  }, [applyRoomState, pin, refreshEconomy, viewedPosition])
   const load = useCallback(async () => {
-    if (actionInFlight.current) return
+    if (actionInFlight.current || pollInFlight.current) return
+    pollInFlight.current = true
     const requestId = ++roomRequestRef.current
-    try {
-      const next = await multiplayerApi<RoomState>(`/api/group-study/${pin}${viewedPosition === null ? "" : `?question=${viewedPosition}`}`)
-      if (requestId !== roomRequestRef.current) return
-      setState(next); setError("")
+    const params = new URLSearchParams()
+    if (viewedPosition !== null) params.set("question", String(viewedPosition))
+    const known = currentState.current?.room
+    // Refresh profile names and avatars periodically since those can change
+    // independently of the room version.
+    if (known?.pin === pin && known.studyType === "mcq" && Date.now() - lastFullRefresh.current < 60_000) {
+      params.set("knownVersion", String(known.version))
+      params.set("knownPosition", String(known.viewedQuestionIndex))
     }
-    catch (error) {
+    try {
+      const next = await multiplayerApi<RoomState | { unchanged: true }>(`/api/group-study/${pin}?${params}`)
+      if (requestId !== roomRequestRef.current) return
+      if (!("unchanged" in next)) applyRoomState(next)
+      setError("")
+    } catch (error) {
       if (requestId !== roomRequestRef.current) return
       if (error instanceof MultiplayerApiError && error.code === "NOT_A_MEMBER") await act("join").catch(() => undefined)
-      else setError(error instanceof Error ? error.message : "Unable to load the room")
+      else {
+        if (error instanceof MultiplayerApiError && error.code === "ROOM_EXPIRED") setUnavailablePin(pin)
+        setError(error instanceof Error ? error.message : "Unable to load the room")
+      }
+    } finally {
+      pollInFlight.current = false
     }
-  }, [act, pin, viewedPosition])
+  }, [act, applyRoomState, pin, viewedPosition])
   const navigateTo = useCallback(async (position: number | null) => {
     setViewedPosition(position)
     if (actionInFlight.current) return
@@ -71,11 +95,11 @@ export function GroupStudyRoom({ pin }: { pin: string }) {
     try {
       const next = await multiplayerApi<RoomState>(`/api/group-study/${pin}${position === null ? "" : `?question=${position}`}`)
       if (requestId !== roomRequestRef.current) return
-      setState(next); setError("")
+      applyRoomState(next); setError("")
     } catch (error) {
       if (requestId === roomRequestRef.current) setError(error instanceof Error ? error.message : "Unable to load the question")
     }
-  }, [pin])
+  }, [applyRoomState, pin])
   useEffect(() => {
     rememberGroupStudyPin(pin)
   }, [pin])
@@ -89,7 +113,7 @@ export function GroupStudyRoom({ pin }: { pin: string }) {
       for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
         try {
           const next = await multiplayerApi<RoomState>(`/api/group-study/${pin}`, { method: "POST", body: JSON.stringify({ action: "join" }) })
-          if (!cancelled) { setState(next); setError("") }
+          if (!cancelled) { applyRoomState(next); setError("") }
           return
         } catch (error) {
           if (!(error instanceof MultiplayerApiError) || error.code !== "ROOM_NOT_FOUND" || attempt === 2) {
@@ -102,8 +126,14 @@ export function GroupStudyRoom({ pin }: { pin: string }) {
     }
     void join()
     return () => { cancelled = true }
-  }, [pin])
-  useEffect(() => { const poll = window.setInterval(() => void load(), 2500); return () => window.clearInterval(poll) }, [load])
+  }, [applyRoomState, pin])
+  const roomStatus = state?.room.pin === pin ? state.room.status : undefined
+  const roomUnavailable = unavailablePin === pin
+  useEffect(() => {
+    if (roomUnavailable || (roomStatus && ["completed", "ended", "expired"].includes(roomStatus))) return
+    const poll = window.setInterval(() => void load(), 2500)
+    return () => window.clearInterval(poll)
+  }, [load, roomStatus, roomUnavailable])
   useEffect(() => { const tick = window.setInterval(() => setNow(Date.now()), 250); return () => window.clearInterval(tick) }, [])
   useEffect(() => { setSelected(state?.answerState.selectedAnswer ?? null) }, [state?.question?.roomQuestionId, state?.answerState.selectedAnswer])
   useEffect(() => { if (state?.room.phase === "reveal" || state?.room.phase === "completed") void refreshEconomy() }, [state?.room.phase, refreshEconomy])

@@ -428,7 +428,8 @@ export async function GET(req: Request, context: { params: Promise<{ pin: string
     if (!room || (academicLevel !== null && (!academicLevel || room.academic_level !== academicLevel))) { await client.query("ROLLBACK"); return fail("Room not found", 404, "ROOM_NOT_FOUND") }
     room = await maintainRoom(client, room)
     if (["ended", "expired"].includes(room.status)) { await client.query("ROLLBACK"); return fail("This room has expired", 410, "ROOM_EXPIRED") }
-    const statusCheck = new URL(req.url).searchParams.get("check") === "1"
+    const params = new URL(req.url).searchParams
+    const statusCheck = params.get("check") === "1"
     if (statusCheck) {
       if (!["lobby", "active"].includes(room.status)) { await client.query("ROLLBACK"); return fail("This room is no longer active", 410, "ROOM_CLOSED") }
       await client.query("COMMIT")
@@ -436,14 +437,26 @@ export async function GET(req: Request, context: { params: Promise<{ pin: string
     }
     const member = await membership(client, room.id, auth.uid, true)
     if (!member) { await client.query("ROLLBACK"); return fail("Join this room first", 403, "NOT_A_MEMBER") }
-    const requestedParam = new URL(req.url).searchParams.get("question")
+    const requestedParam = params.get("question")
     const requestedPosition = requestedParam === null ? room.current_question_index : Number(requestedParam)
     if (!Number.isInteger(requestedPosition) || requestedPosition < 0 || requestedPosition >= room.question_count) { await client.query("ROLLBACK"); return fail("Choose a valid question", 422, "INVALID_QUESTION") }
     if (requestedPosition > room.current_question_index && ["host_paced", "anyone_advances"].includes(navigationMode(room))) { await client.query("ROLLBACK"); return fail("Future questions are locked in this mode", 403, "FUTURE_LOCKED") }
     if (room.status !== "completed") await client.query("UPDATE mednexus_group_study_memberships SET last_seen_at=NOW(),connection_status='online',left_at=NULL WHERE id=$1", [member.id])
-    if (room.status !== "completed" && room.host_user_id === auth.uid && room.host_disconnected_at) {
-      const restored = await client.query<RoomRow>("UPDATE mednexus_group_study_rooms SET host_disconnected_at=NULL,version=version+1 WHERE id=$1 RETURNING *", [room.id])
+    const reconnecting = room.status !== "completed" && member.connection_status !== "online"
+    const restoringHost = room.status !== "completed" && room.host_user_id === auth.uid && room.host_disconnected_at
+    if (reconnecting || restoringHost) {
+      const restored = await client.query<RoomRow>(
+        `UPDATE mednexus_group_study_rooms
+         SET host_disconnected_at=CASE WHEN $2 THEN NULL ELSE host_disconnected_at END,
+             version=version+1 WHERE id=$1 RETURNING *`,
+        [room.id, Boolean(restoringHost)],
+      )
       room = restored.rows[0]
+    }
+    if (room.study_type !== "theory" && params.get("knownVersion") === String(room.version)
+      && params.get("knownPosition") === String(requestedPosition)) {
+      await client.query("COMMIT")
+      return NextResponse.json({ unchanged: true })
     }
     const payload = await serializeRoom(client, room, auth.uid, requestedPosition)
     await client.query("COMMIT")
