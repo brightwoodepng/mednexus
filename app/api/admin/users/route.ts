@@ -1,3 +1,4 @@
+import { isValidLevel } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { boundedPagination, measuredJson } from "@/lib/api-efficiency"
@@ -18,6 +19,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = req.nextUrl
     const search = (searchParams.get("search") ?? "").slice(0, 200)
     const status = searchParams.get("status") ?? ""
+    const classLevel = searchParams.get("classLevel")
+    if (classLevel && !isValidLevel(classLevel)) return NextResponse.json({ error: "Invalid academic level" }, { status: 400 })
     const sort = searchParams.get("sort") ?? "created_at"
     const order = searchParams.get("order") === "asc" ? "ASC" : "DESC"
 
@@ -27,7 +30,7 @@ export async function GET(req: NextRequest) {
     const pool = await getPool()
     const { page, pageSize, offset } = boundedPagination(searchParams)
 
-    let query = `SELECT uid, name, level, index_number, status, must_change_password, created_at,last_login_date,
+    let query = `SELECT uid, name, COALESCE(NULLIF(class_level, ''), level) AS level, index_number, status, must_change_password, created_at,last_login_date,
                         (SELECT COUNT(*)::int FROM mednexus_assessment_attempts a WHERE a.user_id=mednexus_registered_users.uid) AS assessment_attempts,
                         (SELECT COUNT(*)::int FROM mednexus_theory_attempts t WHERE t.user_id=mednexus_registered_users.uid) AS theory_attempts,
                         (SELECT jsonb_object_agg(s.status,s.count) FROM (SELECT status,COUNT(*)::int AS count FROM mednexus_registered_users GROUP BY status) s) AS global_counts,
@@ -44,6 +47,10 @@ export async function GET(req: NextRequest) {
       query += ` AND status = $${params.length}`
     }
 
+    if (classLevel) {
+      params.push(classLevel)
+      query += ` AND COALESCE(NULLIF(class_level, ''), level) = $${params.length}`
+    }
     params.push(pageSize, offset)
     query += ` ORDER BY ${sortCol} ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`
 

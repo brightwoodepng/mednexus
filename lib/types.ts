@@ -484,6 +484,7 @@ export interface AppNotification {
 
 /** A published live assessment (exam) created by admin. */
 export interface LiveAssessment {
+  classLevels?: string[] | null
   id: string
   title: string
   moduleName: string

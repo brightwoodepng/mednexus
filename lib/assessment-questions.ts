@@ -57,7 +57,7 @@ export async function loadAssessmentQuestions(
        FROM assessment
        CROSS JOIN LATERAL jsonb_array_elements(
          CASE
-           WHEN jsonb_array_length(COALESCE(assessment.question_snapshot, '[]'::jsonb)) > 0
+           WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(assessment.question_snapshot, '[]'::jsonb)) item(value) WHERE item.value ? 'id')
              THEN assessment.question_snapshot
            ELSE COALESCE((SELECT data FROM mednexus_questions WHERE id = 1), '[]'::jsonb)
          END

@@ -1,5 +1,6 @@
 "use client"
 
+import { ContentAcademicLevels } from "@/components/admin/content-academic-levels"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react"
@@ -63,6 +64,7 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
   const [savingImport, setSavingImport] = useState(false)
   const [savingBulk, setSavingBulk] = useState(false)
   const [scope, setScope] = useState<CategoryScope | null>(null)
+  const [levelModule, setLevelModule] = useState<string | null>(null)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [renameValue, setRenameValue] = useState("")
   const [moveModule, setMoveModule] = useState("")
@@ -202,7 +204,7 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
       {visibleCategories.map(category => {
         const moduleOpen = expandedModule === category.module
         return <div key={category.module} className="border-b border-border last:border-0">
-          <div className="flex items-center"><button type="button" onClick={()=>{setExpandedModule(moduleOpen?null:category.module);setExpandedDiscipline(null);setQuestions([])}} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-4 text-left hover:bg-muted/50">{moduleOpen?<ChevronDown size={17}/>:<ChevronRight size={17}/>}<span className="min-w-0 flex-1"><b className="block truncate">{category.module || "Unassigned module"}</b><span className="text-xs text-muted-foreground">{category.disciplines.length} disciplines · {category.count} questions</span></span></button><button type="button" onClick={()=>selectScope(category)} className="mr-3 rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Manage ${category.module} module`} title="Select entire module"><Settings2 size={16}/></button></div>
+          <div className="flex items-center"><button type="button" onClick={()=>{setExpandedModule(moduleOpen?null:category.module);setExpandedDiscipline(null);setQuestions([])}} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-4 text-left hover:bg-muted/50">{moduleOpen?<ChevronDown size={17}/>:<ChevronRight size={17}/>}<span className="min-w-0 flex-1"><b className="block truncate">{category.module || "Unassigned module"}</b><span className="text-xs text-muted-foreground">{category.disciplines.length} disciplines · {category.count} questions</span></span></button><button type="button" onClick={()=>selectScope(category)} className="mr-3 rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Manage ${category.module} module`} title="Select entire module"><Settings2 size={16}/></button><button type="button" onClick={() => setLevelModule(category.module.trim() || "Unassigned")} className="mr-3 rounded-lg border border-border px-2 py-2 text-xs font-semibold" aria-label={`Reassign levels for ${category.module}`}>Reassign levels</button></div>
           {moduleOpen ? <div className="border-t border-border bg-muted/20 p-2">{category.disciplines.map(discipline => {
             const disciplineOpen = expandedDiscipline === discipline.subject
             return <div key={discipline.subject} className="mb-1 overflow-hidden rounded-xl border border-border bg-background last:mb-0">
@@ -218,6 +220,12 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
       })}
       {!loadingSummary && visibleCategories.length===0?<p className="p-10 text-center text-sm text-muted-foreground">No modules or disciplines contain {status === "all" ? "questions" : `${statuses.find(item=>item.value===status)?.label.toLowerCase()} questions`}.</p>:null}
     </section>
+    {levelModule !== null && <div role="dialog" aria-modal="true" aria-label="Reassign module levels" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-background p-5">
+        <div className="mb-3 flex justify-between gap-3"><h2 className="font-bold">Reassign module levels</h2><button type="button" aria-label="Close level assignment" onClick={() => setLevelModule(null)}><X size={18}/></button></div>
+        <ContentAcademicLevels moduleName={levelModule} />
+      </div>
+    </div>}
     {bulkOpen && scope ? <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="legacy-bulk-title"><div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-2xl"><div className="flex items-start justify-between gap-3"><div><h2 id="legacy-bulk-title" className="text-lg font-bold">Manage selected {scope.subject ? "discipline" : "module"}</h2><p className="text-sm text-muted-foreground">{scope.subject ? `${scope.subject} · ${scope.module}` : scope.module} · {scope.count} questions</p></div><button type="button" onClick={()=>setBulkOpen(false)} aria-label="Close bulk editor" className="rounded-lg p-2 hover:bg-muted"><X size={18}/></button></div>
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{statuses.map(item=><button type="button" key={item.value} disabled={savingBulk} onClick={()=>void bulk("status",{status:item.value})} className="rounded-xl border border-border px-2 py-2 text-xs font-semibold hover:border-primary hover:bg-primary/5 disabled:opacity-50">{item.label}<span className="mt-1 block font-normal text-muted-foreground">{scope.statusCounts[item.value] ?? 0}</span></button>)}</div>
       <div className="mt-5 space-y-4 border-t border-border pt-4"><div><label className="mb-1 block text-sm font-semibold">Rename {scope.subject ? "discipline" : "module"}</label><div className="flex gap-2"><input value={renameValue} onChange={event=>setRenameValue(event.target.value)} className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm"/><button type="button" disabled={savingBulk||!renameValue.trim()} onClick={()=>void bulk("move",scope.subject?{module:scope.module,subject:renameValue.trim()}:{module:renameValue.trim()})} className={`${button} bg-primary text-primary-foreground disabled:opacity-50`}>Rename</button></div></div>

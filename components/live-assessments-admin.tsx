@@ -1,5 +1,6 @@
 "use client"
 
+import { ALL_LEVELS } from "@/lib/levels"
 import { useState, useEffect, useCallback, useMemo } from "react"
 import type { LiveAssessment, AssessmentAnalytics } from "@/lib/types"
 import { gradingModeLabel, type AssessmentGradingMode } from "@/lib/assessment-grading"
@@ -10,6 +11,16 @@ import {
 } from "@/components/icons"
 
 // ── Create Assessment Modal ────────────────────────────────────────────────────
+function AssessmentLevelOptions({ levels, onChange }: { levels: string[]; onChange: (levels: string[]) => void }) {
+  return <fieldset className="rounded-xl border border-border p-3">
+    <legend className="px-1 text-sm font-semibold">Academic levels</legend>
+    <div className="flex flex-wrap gap-3">{ALL_LEVELS.map(level => <label key={level} className="flex items-center gap-1.5 text-sm">
+      <input type="checkbox" checked={levels.includes(level)} onChange={e => onChange(e.target.checked ? [...levels, level] : levels.filter(value => value !== level))} />
+      {level}
+    </label>)}</div>
+  </fieldset>
+}
+
 type AssessmentDefaults = { questionCount: number; timeLimitMins: number; triesAllowed: number; passMark: number }
 type AssessmentModuleOption = { name: string; eligibleQuestionCount: number }
 const FALLBACK_DEFAULTS: AssessmentDefaults = { questionCount: 10, timeLimitMins: 30, triesAllowed: 1, passMark: 50 }
@@ -39,6 +50,7 @@ function CreateModal({ onClose, onCreated, defaults, modules, optionsLoading, op
     passMark: String(defaults.passMark),
     gradingMode: "standard" as AssessmentGradingMode,
   })
+  const [classLevels, setClassLevels] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const selectedModule = modules.find(module => module.name === form.moduleName)
@@ -58,6 +70,7 @@ function CreateModal({ onClose, onCreated, defaults, modules, optionsLoading, op
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (!classLevels.length) { setError("Choose at least one academic level."); return }
     if (!form.title.trim() || !form.moduleName) { setError("Title and module are required."); return }
     setSaving(true)
     setError("")
@@ -75,6 +88,7 @@ function CreateModal({ onClose, onCreated, defaults, modules, optionsLoading, op
           triesAllowed: Number(form.triesAllowed),
           passMark: Number(form.passMark),
           gradingMode: form.gradingMode,
+          classLevels,
         }),
         signal: controller.signal,
       })
@@ -148,6 +162,7 @@ function CreateModal({ onClose, onCreated, defaults, modules, optionsLoading, op
             </select>
             <p className="mt-1 text-xs text-muted-foreground">The grading rule is locked after the first submission.</p>
           </div>
+          <AssessmentLevelOptions levels={classLevels} onChange={setClassLevels} />
           {error && (
             <div className="flex items-center gap-2 rounded-xl bg-destructive/10 border border-destructive/30 px-3 py-2 text-xs text-destructive">
               <AlertTriangleIcon size={13} /> {error}
@@ -155,7 +170,7 @@ function CreateModal({ onClose, onCreated, defaults, modules, optionsLoading, op
           )}
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={onClose} className="rounded-xl border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors">Cancel</button>
-            <button type="submit" disabled={saving || optionsLoading || modules.length === 0 || actualCount === 0} className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-60">
+            <button type="submit" disabled={saving || optionsLoading || modules.length === 0 || actualCount === 0 || !classLevels.length} className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-60">
               {saving ? "Creating…" : <><CheckIcon size={13} /> Create</>}
             </button>
           </div>
@@ -492,6 +507,9 @@ export function LiveAssessmentsAdmin({ onBack }: { onBack?: () => void }) {
   const [assessments, setAssessments] = useState<LiveAssessment[]>([])
   const [loading, setLoading] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
+  const [levelEditor, setLevelEditor] = useState<{ assessment: LiveAssessment; levels: string[] } | null>(null)
+  const [savingLevels, setSavingLevels] = useState(false)
+  const [levelError, setLevelError] = useState("")
   const [analyticsTarget, setAnalyticsTarget] = useState<LiveAssessment | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [defaults, setDefaults] = useState<AssessmentDefaults>(FALLBACK_DEFAULTS)
@@ -551,6 +569,27 @@ export function LiveAssessmentsAdmin({ onBack }: { onBack?: () => void }) {
     void fetchAssessments()
     void fetchModuleOptions()
   }, [fetchAssessments, fetchModuleOptions])
+
+  async function saveAssessmentLevels() {
+    if (!levelEditor?.levels.length) return
+    setSavingLevels(true)
+    setLevelError("")
+    try {
+      const res = await fetch(`/api/assessments/${levelEditor.assessment.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ classLevels: levelEditor.levels }),
+      })
+      const result = await readJsonResponse(res)
+      if (!res.ok) throw new Error(typeof result.error === "string" ? result.error : "Unable to save academic levels.")
+      setLevelEditor(null)
+      await fetchAssessments()
+    } catch (error) {
+      setLevelError(error instanceof Error ? error.message : "Unable to save academic levels.")
+    } finally {
+      setSavingLevels(false)
+    }
+  }
 
   async function toggleStatus(asmt: LiveAssessment) {
     const newStatus = asmt.status === "live" ? "offline" : "live"
@@ -691,11 +730,13 @@ export function LiveAssessmentsAdmin({ onBack }: { onBack?: () => void }) {
                       <span>{asmt.triesAllowed} tr{asmt.triesAllowed === 1 ? "y" : "ies"}</span>
                       <span><TrophyIcon size={10} className="inline mr-0.5" /> Pass: {asmt.passMark}%</span>
                       <span>{gradingModeLabel(asmt.gradingMode)}</span>
+                      <span>{asmt.classLevels?.join(", ") || "Uses module levels"}</span>
                     </div>
                   </div>
 
                   {/* Actions */}
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
+                    <button type="button" onClick={() => { setLevelError(""); setLevelEditor({ assessment: asmt, levels: asmt.classLevels ?? [] }) }} className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium">Edit levels</button>
                     <button
                       type="button"
                       onClick={() => copyLink(asmt)}
@@ -743,6 +784,17 @@ export function LiveAssessmentsAdmin({ onBack }: { onBack?: () => void }) {
         </div>
       )}
 
+      {levelEditor && <div role="dialog" aria-modal="true" aria-label="Edit assessment levels" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+        <div className="w-full max-w-md space-y-3 rounded-xl bg-background p-5">
+          <h2 className="font-bold">{levelEditor.assessment.title}</h2>
+          <AssessmentLevelOptions levels={levelEditor.levels} onChange={levels => setLevelEditor(current => current ? { ...current, levels } : null)} />
+          {levelError && <p role="alert" className="text-sm text-destructive">{levelError}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={savingLevels} onClick={() => setLevelEditor(null)} className="rounded-lg border px-3 py-2 text-sm">Cancel</button>
+            <button type="button" disabled={savingLevels || !levelEditor.levels.length} onClick={() => void saveAssessmentLevels()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">Save levels</button>
+          </div>
+        </div>
+      </div>}
       {createOpen && <CreateModal defaults={defaults} modules={moduleOptions} optionsLoading={optionsLoading} optionsError={optionsError} onRetryOptions={() => void fetchModuleOptions()} onClose={() => setCreateOpen(false)} onCreated={handleCreated} />}
       {analyticsTarget && <AnalyticsModal assessment={analyticsTarget} onClose={() => setAnalyticsTarget(null)} />}
     </div>

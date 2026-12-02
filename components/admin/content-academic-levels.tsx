@@ -21,7 +21,7 @@ export function AcademicLevelSelect({ value, onChange }: { value: string; onChan
   </label>
 }
 
-export function ContentAcademicLevels() {
+export function ContentAcademicLevels({ moduleName }: { moduleName?: string } = {}) {
   const [groups, setGroups] = useState<Group[]>([])
   const [status, setStatus] = useState("Loading content groups…")
   const [saving, setSaving] = useState(false)
@@ -33,14 +33,15 @@ export function ContentAcademicLevels() {
         const response = await fetch("/api/admin/content/academic-levels", { signal: controller.signal })
         const data = await response.json() as { groups?: Group[]; error?: string }
         if (!response.ok || !data.groups) throw new Error(data.error ?? "Content groups could not be loaded.")
-        setGroups(data.groups)
-        setStatus(data.groups.length ? "" : "No groups available.")
+        const groups = moduleName === undefined ? data.groups : data.groups.filter(group => group.kind === "mcq_module" && group.id === moduleName)
+        setGroups(groups)
+        setStatus(groups.length ? "" : "No groups available.")
       } catch (error) {
         if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : "Content groups could not be loaded.")
       }
     })()
     return () => controller.abort()
-  }, [])
+  }, [moduleName])
 
   async function save(group: Group) {
     setSaving(true)

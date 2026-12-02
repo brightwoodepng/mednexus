@@ -1,3 +1,4 @@
+import { isValidLevel } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { boundedPagination, measuredJson } from "@/lib/api-efficiency"
@@ -16,6 +17,8 @@ export async function GET(req: NextRequest) {
     const queryStartedAt = performance.now()
     const { searchParams } = req.nextUrl
     const search = (searchParams.get("search") ?? "").slice(0, 200)
+    const classLevel = searchParams.get("classLevel")
+    if (classLevel && !isValidLevel(classLevel)) return NextResponse.json({ error: "Invalid academic level" }, { status: 400 })
     const sort = searchParams.get("sort") ?? "created_at"
     const order = searchParams.get("order") === "asc" ? "ASC" : "DESC"
 
@@ -48,6 +51,10 @@ export async function GET(req: NextRequest) {
       query += ` AND g.name ILIKE $${params.length}`
     }
 
+    if (classLevel) {
+      params.push(classLevel)
+      query += ` AND g.class_level = $${params.length}`
+    }
     params.push(pageSize, offset)
     query += ` ORDER BY ${sortCol} ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`
 
