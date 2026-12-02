@@ -628,13 +628,7 @@ export function MedNexusApp() {
   useEffect(() => {
     if (!authReady || user?.role !== "user" || user.status !== "approved" || requiresPasswordUpdate) return
     if (activeStudyHubRef.current === "mcq-qbank") void preloadTheoryDashboard().catch(() => undefined)
-    const refresh = window.setInterval(() => {
-      if (activeStudyHubRef.current === "mcq-qbank") void preloadTheoryDashboard().catch(() => undefined)
-    }, 25_000)
-    return () => {
-      window.clearInterval(refresh)
-      abortTheoryDashboardPreload()
-    }
+    return abortTheoryDashboardPreload
   }, [authReady, requiresPasswordUpdate, user?.role, user?.status, user?.uid])
 
   const safeScreen = screen

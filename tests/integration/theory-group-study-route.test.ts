@@ -34,8 +34,10 @@ beforeEach(() => {
     if (sql.includes("SELECT connection_status")) return { rows: [{ connection_status: "online" }] }
     if (sql.includes("SELECT * FROM mednexus_group_study_memberships") || sql.includes("SELECT m.*,COALESCE")) return { rows: [{ ...member }] }
     if (sql.startsWith("UPDATE mednexus_group_study_rooms")) {
+      if (sql.includes("version=version+1")) room.version++
       if (sql.includes("current_question_index=$2")) room.current_question_index = args[1]
       if (sql.includes("current_question_index=current_question_index-1")) room.current_question_index--
+      if (sql.includes("current_phase='reveal'")) room.current_phase = "reveal"
       if (sql.includes("current_phase='discussion'")) room.current_phase = "discussion"
       if (sql.includes("current_phase='completed'")) { room.current_phase = "completed"; room.status = "completed"; room.completed_at = new Date() }
       return { rows: [{ ...room }], rowCount: 1 }
@@ -115,5 +117,49 @@ describe("Theory room backend behavior", () => {
     const response = await action({ action: "next" })
     expect(response.status).toBe(409)
     expect((await response.json()).error).toBe("Reveal the current answer first")
+  })
+})
+
+describe("MCQ room poll transfer", () => {
+  beforeEach(() => {
+    room.study_type = "mcq"
+    room.answer_closes_at = null
+    questions[0].question_snapshot.mediaBase64 = "A".repeat(200 * 1024)
+  })
+
+  it("reuses the loaded question on an unchanged poll and still records presence", async () => {
+    const initial = await (await read()).text()
+    expect(Buffer.byteLength(initial)).toBeGreaterThan(200 * 1024)
+    mock.query.mockClear()
+    const poll = await (await read("?knownVersion=1&knownPosition=0")).text()
+    expect(JSON.parse(poll)).toEqual({ unchanged: true })
+    expect(Buffer.byteLength(poll)).toBeLessThan(100)
+    expect(mock.query.mock.calls.some(([sql]) => sql.includes("SET last_seen_at=NOW()"))).toBe(true)
+    expect(mock.query.mock.calls.some(([sql]) => /SELECT \* FROM mednexus_group_study_room_questions|q.question_snapshot/.test(sql))).toBe(false)
+  })
+
+  it("sends a full response for a different question position", async () => {
+    room.current_question_index = 1
+    const data = await (await read("?question=0&knownVersion=1&knownPosition=1")).json()
+    expect(data.room.viewedQuestionIndex).toBe(0)
+    expect(data.question.id).toBe("q0")
+  })
+
+  it("sends a full response when a participant reconnects", async () => {
+    member.connection_status = "disconnected"
+    const data = await (await read("?knownVersion=1&knownPosition=0")).json()
+    expect(data.room.version).toBe(2)
+  })
+
+  it("sends the reveal when the timer expires during a conditional poll", async () => {
+    room.answer_closes_at = new Date(Date.now() - 1000)
+    const data = await (await read("?knownVersion=1&knownPosition=0")).json()
+    expect(data.room).toMatchObject({ phase: "reveal", version: 2 })
+  })
+
+  it("keeps full Theory polls even when the supplied version matches", async () => {
+    room.study_type = "theory"
+    const data = await (await read("?knownVersion=1&knownPosition=0")).json()
+    expect(data.room.studyType).toBe("theory")
   })
 })
