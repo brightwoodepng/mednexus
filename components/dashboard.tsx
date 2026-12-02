@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { useApp } from "@/contexts/app-context"
 import { useStudyMode } from "@/contexts/study-mode-context"
 import { useTheme } from "@/contexts/theme-context"
@@ -87,6 +87,16 @@ function useGreeting() {
   return greeting
 }
 
+const MOTIVATIONS = [
+  "Every question builds your clinical edge.",
+  "Knowledge is the best stethoscope.",
+  "Commit to the process — excellence follows.",
+  "The best clinicians never stop learning.",
+  "Focus. Practice. Master.",
+  "Sharpen your reasoning, one vignette at a time.",
+  "Your future patients are counting on today's study.",
+]
+
 const CARD_PALETTES = [
   { ring: "hover:ring-rose-400/50",    icon: "bg-rose-100 text-rose-600",      bar: "#f43f5e" },
   { ring: "hover:ring-sky-400/50",     icon: "bg-sky-100 text-sky-600",         bar: "#0ea5e9" },
@@ -100,15 +110,17 @@ const CARD_PALETTES = [
 
 export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOpenLiveAssessments }: DashboardProps) {
   const { user, progress } = useApp()
+  const currentStreak = useEconomy().loginStreak ?? progress.streak
   const [statisticsMode, setStatisticsMode] = useState<"trial" | "exam">("trial")
+  const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const { isGlassEnabled } = useTheme()
-  const { loginStreak, dailyLoginReward, clearDailyLoginReward } = useEconomy()
-  const currentStreak = loginStreak ?? progress.streak
+  const { equippedCosmetics, dailyLoginReward, clearDailyLoginReward } = useEconomy()
   const { questionCount, isLoading: questionsLoading, catalog, catalogLoading, catalogError, reloadCatalog } = useQuestions()
   const greeting = useGreeting()
   const liveExams = useLiveAssessments()
 
   const firstName = user?.name?.split(" ")[0] ?? "Clinician"
+  const motivation = MOTIVATIONS[new Date().getDate() % MOTIVATIONS.length]
 
   // Trial-only stats (from history entries with mode="trial")
   const trialHistory = progress.history.filter((e) => e.mode === "trial")
@@ -125,32 +137,132 @@ export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOp
   const bestExamScore = examsTaken ? Math.max(...examScores.map((e) => e.score)) : 0
 
   return (
-    <div data-tutorial-anchor="mcq-home" className="mx-auto max-w-6xl space-y-5 sm:space-y-7">
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{greeting}, {firstName}</h1>
-        <button type="button" onClick={() => onOpenModules()} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90">
-          Browse modules <ArrowRightIcon size={16} />
-        </button>
-      </header>
+    <div onTouchStart={event => { swipeStart.current = null; if ((event.target as Element).closest("button, a, input, select, textarea")) return; swipeStart.current = { x: event.touches[0].clientX, y: event.touches[0].clientY } }} onTouchEnd={event => { const start = swipeStart.current; swipeStart.current = null; if (!start || !event.changedTouches.length) return; const dx = event.changedTouches[0].clientX - start.x, dy = event.changedTouches[0].clientY - start.y; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) setStatisticsMode(dx < 0 ? "exam" : "trial") }} data-tutorial-anchor="mcq-home" className="mx-auto max-w-6xl space-y-5 sm:space-y-8">
 
       {!questionsLoading && questionCount === 0 && <section className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-6 text-center"><h2 className="text-lg font-bold">Question bank is currently empty</h2><p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">Practice questions are temporarily unavailable because the live question bank has been intentionally cleared. Please check back after an administrator publishes a reviewed bank.</p></section>}
 
-      {liveExams.length > 0 && (
-        <section aria-label="Live assessments" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/35 bg-success/10 px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-muted-foreground">Live assessment</p>
-            <h2 className="break-words text-sm font-bold">{liveExams[0].title}</h2>
-            <p className="text-xs text-muted-foreground">
-              {liveExams[0].questionCount} questions · {liveExams[0].timeLimitMins} min
-              {liveExams.length > 1 && ` · +${liveExams.length - 1} more`}
-            </p>
+      {/* Daily Login Reward Banner — shown once per new calendar day */}
+      {dailyLoginReward && !dailyLoginReward.alreadyDone && dailyLoginReward.earned > 0 && (
+        <div className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-4 shadow-lg sm:rounded-3xl sm:px-6 sm:py-5">
+          <div className="pointer-events-none absolute -right-6 -top-6 h-28 w-28 rounded-full bg-white/[0.08]" />
+          <div className="pointer-events-none absolute -bottom-8 right-28 h-20 w-20 rounded-full bg-white/[0.05]" />
+          <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20 text-xl">
+                {dailyLoginReward.newStreak >= 30 ? "🏆" : dailyLoginReward.newStreak >= 14 ? "🔥" : dailyLoginReward.newStreak >= 7 ? "⚡" : dailyLoginReward.newStreak >= 3 ? "🔥" : "📅"}
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-white/80">
+                  {dailyLoginReward.milestoneName ? "Streak Milestone!" : "Daily Login"}
+                </p>
+                <p className="text-base font-bold text-white leading-snug">
+                  {dailyLoginReward.milestoneName
+                    ? `${dailyLoginReward.milestoneName} — you're on fire!`
+                    : dailyLoginReward.newStreak === 1
+                      ? "Welcome back!"
+                      : `Day ${dailyLoginReward.newStreak} streak!`}
+                </p>
+                <p className="mt-0.5 text-xs text-white/75">
+                  +{dailyLoginReward.earned} NP awarded
+                  {dailyLoginReward.longestStreak > 1 && ` · All-time best: ${dailyLoginReward.longestStreak} days`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={clearDailyLoginReward}
+              className="shrink-0 self-start rounded-xl bg-white/20 px-4 py-2 text-sm font-semibold text-white hover:bg-white/30 transition-colors sm:self-auto"
+            >
+              Dismiss
+            </button>
           </div>
-          <button type="button" onClick={onOpenLiveAssessments} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">
-            Open assessments <ArrowRightIcon size={15} />
-          </button>
-        </section>
+        </div>
       )}
 
+      {/* Live Assessment Banner */}
+      {liveExams.length > 0 && (
+        <div className="relative overflow-hidden rounded-2xl border border-emerald-400/40 bg-emerald-500 px-5 py-4 shadow-lg sm:rounded-3xl sm:px-6 sm:py-5">
+          <div className="pointer-events-none absolute -right-6 -top-6 h-28 w-28 rounded-full bg-white/[0.07]" />
+          <div className="pointer-events-none absolute -bottom-8 right-24 h-20 w-20 rounded-full bg-white/[0.05]" />
+          <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/20">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-white" />
+                </span>
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-white/80">Live Now</p>
+                {liveExams.map((exam) => (
+                  <p key={exam.id} className="text-base font-bold text-white leading-snug">{exam.title}</p>
+                ))}
+                <p className="mt-0.5 text-xs text-white/70">
+                  {liveExams[0].questionCount} questions · {liveExams[0].timeLimitMins} min
+                  {liveExams.length > 1 && ` · +${liveExams.length - 1} more`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenLiveAssessments}
+              className="shrink-0 flex min-h-14 items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-emerald-700 shadow-sm hover:bg-white/90 transition-colors sm:min-h-0"
+            >
+              Join Now
+              <ArrowRightIcon size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Hero */}
+      <div className="relative">
+        {/* Banner card */}
+        <div className="relative rounded-2xl bg-primary px-5 py-5 text-primary-foreground shadow-lg sm:rounded-3xl sm:px-8 sm:py-8 overflow-hidden">
+          <div className="pointer-events-none absolute -right-8 -top-8 h-40 w-40 rounded-full bg-white/[0.07]" />
+          <div className="pointer-events-none absolute -bottom-10 right-20 h-28 w-28 rounded-full bg-white/[0.04]" />
+          <div className="pointer-events-none absolute bottom-4 left-1/2 h-16 w-16 rounded-full bg-white/[0.03]" />
+
+          {/* Text */}
+          <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-sm font-medium opacity-80">{greeting},</p>
+              <h1 className="mt-0.5 text-3xl font-bold tracking-tight sm:text-4xl">{firstName} 👋</h1>
+              <p className="mt-2 max-w-xs text-sm opacity-75 text-pretty">{motivation}</p>
+            </div>
+            {currentStreak > 0 && (
+              <div className="hidden w-fit items-center gap-2 rounded-2xl bg-white/15 px-4 py-2.5 backdrop-blur-sm lg:flex lg:flex-col lg:items-center lg:text-center">
+                <span className="text-2xl leading-none">🔥</span>
+                <div>
+                  <p className="text-xl font-bold leading-tight">{currentStreak}</p>
+                  <p className="text-xs opacity-80">day streak</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">{statisticsMode === "trial" ? "Trial statistics" : "Exam statistics"}</p><button type="button" onClick={() => setStatisticsMode(statisticsMode === "trial" ? "exam" : "trial")} className="rounded-lg bg-muted px-3 py-2 text-xs font-semibold text-primary">{statisticsMode === "trial" ? "Exam" : "Trial"} <span aria-hidden="true">↔</span></button></div>
+      <section>
+        {statisticsMode === "trial" ? (
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
+            <StatCard glass={isGlassEnabled} icon="📋" label="Answered" value={trialAnswered} sub="trial questions" color="bg-sky-50 text-sky-700 border-sky-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🎯" label="Accuracy" value={`${trialAccuracy}%`} sub={trialAnswered ? `${trialCorrect} correct` : "no data yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🚩" label="Flagged" value={progress.flaggedQuestionIds.length} sub="for review" color="bg-amber-50 text-amber-700 border-amber-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
+            <StatCard glass={isGlassEnabled} icon="📝" label="Exams Taken" value={examsTaken} sub="exams" color="bg-sky-50 text-sky-700 border-sky-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🎯" label="Avg Score" value={examsTaken ? `${avgExamScore}%` : "—"} sub={examsTaken ? `across ${examsTaken} exam${examsTaken !== 1 ? "s" : ""}` : "no exams yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🏆" label="Best Score" value={examsTaken ? `${bestExamScore}%` : "—"} sub={examsTaken ? "personal best" : "no exams yet"} color="bg-amber-50 text-amber-700 border-amber-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
+          </div>
+        )}
+      </section>
+
+      {/* Mode-specific content */}
       {catalogLoading && catalog.length === 0 && (
         <ModuleCatalogSkeleton />
       )}
@@ -160,46 +272,6 @@ export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOp
         </div>
       )}
       <TrialDashboard catalog={catalog} onReadyForQuiz={onReadyForQuiz} onOpenModules={onOpenModules} onOpenWeakAreas={onOpenWeakAreas} />
-
-      <section aria-label="Study progress" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-bold tracking-tight">Study progress</h2>
-          <div role="group" aria-label="Statistics mode" className="inline-flex gap-0.5 rounded-xl bg-muted p-1">
-            {(["trial", "exam"] as const).map(mode => (
-              <button key={mode} type="button" aria-pressed={statisticsMode === mode} onClick={() => setStatisticsMode(mode)} className="min-h-9 rounded-lg px-3 text-xs font-semibold capitalize text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">
-                {mode}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          {statisticsMode === "trial" ? (
-            <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
-              <StatCard glass={isGlassEnabled} icon="📋" label="Answered" value={trialAnswered} sub="trial questions" color="bg-sky-50 text-sky-700 border-sky-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🎯" label="Accuracy" value={`${trialAccuracy}%`} sub={trialAnswered ? `${trialCorrect} correct` : "no data yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🚩" label="Flagged" value={progress.flaggedQuestionIds.length} sub="for review" color="bg-amber-50 text-amber-700 border-amber-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
-              <StatCard glass={isGlassEnabled} icon="📝" label="Exams Taken" value={examsTaken} sub="exams" color="bg-sky-50 text-sky-700 border-sky-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🎯" label="Avg Score" value={examsTaken ? `${avgExamScore}%` : "—"} sub={examsTaken ? `across ${examsTaken} exam${examsTaken !== 1 ? "s" : ""}` : "no exams yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🏆" label="Best Score" value={examsTaken ? `${bestExamScore}%` : "—"} sub={examsTaken ? "personal best" : "no exams yet"} color="bg-amber-50 text-amber-700 border-amber-200/80" />
-              <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
-            </div>
-          )}
-        </div>
-      </section>
-
-      {dailyLoginReward && !dailyLoginReward.alreadyDone && dailyLoginReward.earned > 0 && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-1 text-sm">
-          <p>
-            <span className="font-semibold">{dailyLoginReward.milestoneName || "Daily login reward"}</span>
-            <span className="ml-2 text-muted-foreground">+{dailyLoginReward.earned} NP</span>
-          </p>
-          <button type="button" onClick={clearDailyLoginReward} className="min-h-11 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground">Dismiss</button>
-        </div>
-      )}
 
     </div>
   )
@@ -308,16 +380,45 @@ function TrialDashboard({
     <div className="space-y-6">
       {/* Study Modules */}
       <section>
-        <h2 className="mb-3 text-lg font-bold tracking-tight">Study modules</h2>
+        {/* Section header */}
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <LayersIcon size={16} />
+            </div>
+            <h2 className="text-lg font-bold tracking-tight">Study Modules</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenModules()}
+            className="ml-auto text-xs font-medium text-primary hover:underline flex items-center gap-1"
+          >
+            View all
+            <ArrowRightIcon size={12} />
+          </button>
+        </div>
 
         {/* Weak Areas card */}
         {weakAreaCount > 0 && (
-          <button type="button" onClick={onOpenWeakAreas} className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-left text-sm hover:bg-muted">
-            <ActivityIcon size={18} />
-            <span className="font-semibold">Weak areas</span>
-            <span className="ml-auto text-muted-foreground">{weakAreaCount} to review</span>
-            <ArrowRightIcon size={14} />
-          </button>
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={onOpenWeakAreas}
+              className="group relative w-full overflow-hidden rounded-2xl border-2 border-rose-300/50 bg-rose-50/60 p-5 text-left shadow-sm transition-all hover:border-rose-400/70 hover:shadow-md hover:ring-2 hover:ring-rose-300/40 active:scale-[0.99] dark:border-rose-800/40 dark:bg-rose-900/20"
+            >
+              <div className="pointer-events-none absolute left-0 right-0 top-0 h-1 bg-rose-400/60" />
+              <div className="flex items-start justify-between">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-500 text-white shadow-sm">
+                  <ActivityIcon size={22} />
+                </div>
+                <span className="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:bg-rose-900/40 dark:text-rose-400">
+                  {weakAreaCount} to review
+                </span>
+              </div>
+              <h3 className="mt-3 font-bold text-foreground">Weak Areas</h3>
+              <p className="mt-0.5 text-sm text-muted-foreground">Questions you've struggled with most</p>
+            </button>
+          </div>
         )}
 
         {/* Module grid — starred/recent preview */}
@@ -333,6 +434,16 @@ function TrialDashboard({
             />
           ))}
         </div>
+
+        {modules.length > starredModules.length && (
+          <button
+            type="button"
+            onClick={() => onOpenModules()}
+            className="mt-3 w-full rounded-xl border border-border py-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            View all {modules.length} modules
+          </button>
+        )}
       </section>
     </div>
   )
