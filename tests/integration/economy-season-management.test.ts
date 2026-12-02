@@ -48,7 +48,7 @@ describe("economy season management", () => {
       "Search by learner name or index number",
       "Select learners",
       "NP amount per learner",
-      "lifetime XP remain",
+      "lifetime XP carry forward",
     ])
       expect(ui).toContain(label);
     expect(api).toContain("learners:learners.rows");
@@ -73,7 +73,8 @@ describe("economy season management", () => {
     ])
       expect(api).toContain(text);
     expect(economy).toContain("season.openingGrant");
-    expect(ui).toContain("NP, purchases, cosmetics, and lifetime XP remain");
+    expect(ui).toContain("NP, purchases, cosmetics, and lifetime XP carry forward");
+    expect(api).not.toContain("awardSeasonWinners");
     expect(api).toContain("WITH grants AS");
     expect(api).toContain("BigInt(affectedUsers)");
     expect(ui).toContain('label="NP supply"');

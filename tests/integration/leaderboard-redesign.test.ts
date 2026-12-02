@@ -10,18 +10,18 @@ describe("MCQ leaderboard redesign", () => {
   it("offers class and everyone rankings with weekly, monthly, and all-time periods", async () => {
     const [component, api] = await Promise.all([readFile(componentPath, "utf8"), readFile(apiPath, "utf8")])
     expect(component).toContain('{ id: "monthly", label: "Monthly"')
-    expect(component).toContain("Season standings")
-    expect(component).toContain(">My Class</button>")
-    expect(component).toContain(">Everyone</button>")
+    expect(component).not.toContain("Season standings")
+    expect(component).toContain(">My Class</option>")
+    expect(component).toContain(">Everyone</option>")
     expect(component).toContain('{ id: "alltime", label: "All-time"')
     expect(component).toContain('{ id: "weekly", label: "Weekly"')
     expect(component).toContain('role="tablist"')
     expect(component).not.toContain('aria-label="Refresh rankings"')
     expect(component.match(/>Rankings<\/h1>/g)).toHaveLength(2)
     expect(component).toContain('hidden text-center md:block')
-    expect(api).toContain('type RankingTab = "season" | "weekly" | "monthly" | "alltime"')
+    expect(api).toContain('type RankingTab = "weekly" | "monthly" | "alltime"')
     expect(api).toContain("async function periodLeaderboard")
-    expect(api).toContain("async function seasonLeaderboard")
+    expect(api).not.toContain("async function seasonLeaderboard")
     expect(api).toContain("async function allTimeLeaderboard")
   })
 
@@ -79,7 +79,7 @@ describe("MCQ leaderboard redesign", () => {
     expect(component).toContain("Your ranking")
   })
 
-  it("ranks monthly, seasonal, and lifetime competition from verified XP", async () => {
+  it("ranks weekly, monthly, and lifetime competition from verified XP", async () => {
     const api = await readFile(apiPath, "utf8")
     expect(api).toContain("FROM mednexus_xp_transactions")
     expect(api).toContain("created_at >= $1::timestamptz")

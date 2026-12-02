@@ -1,3 +1,4 @@
+import { isValidLevel } from "@/lib/levels"
 import { randomUUID } from "crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
@@ -70,13 +71,22 @@ export async function GET(req: NextRequest) {
       WHERE jsonb_array_length(CASE WHEN jsonb_typeof(option->'media')='array'
         THEN option->'media' ELSE '[]'::jsonb END) > 0
       ))`
+    const classLevel = req.nextUrl.searchParams.get("classLevel")
+    if (classLevel && !isValidLevel(classLevel)) return NextResponse.json({ error: "Invalid academic level." }, { status: 400 })
+    const levelFilter = (parameter: string) => classLevel ? `EXISTS (
+      SELECT 1 FROM mednexus_content_academic_levels a
+      WHERE a.group_kind = 'mcq_module'
+        AND a.group_id = COALESCE(NULLIF(BTRIM(question.value->>'module'), ''), NULLIF(BTRIM(question.value->>'subject'), ''), 'Unassigned')
+        AND ${parameter} = ANY(a.class_levels)
+    )` : "TRUE"
+    const levelValues = classLevel ? [classLevel] : []
     const [result, taxonomy, statusCounts, issueCount] = await Promise.all([
     pool.query(
       `SELECT question.value AS question, source.updated_at,
               COUNT(*) OVER()::int AS total_count
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) question(value)
-       WHERE source.id=1
+       WHERE source.id=1 AND ${levelFilter("$9")}
          AND ($1='' OR BTRIM(COALESCE(question.value->>'module',''))=$1)
          AND ($2='' OR BTRIM(COALESCE(question.value->>'subject',''))=$2)
          AND ($3='all' OR ($3='' AND ${statusExpression}<>'archived') OR ${statusExpression}=$3)
@@ -90,7 +100,7 @@ export async function GET(req: NextRequest) {
            OR (question.value->'tags')::text ILIKE '%'||$5||'%')
        ORDER BY ${sortExpression}
        LIMIT $6 OFFSET $7`,
-      [moduleName, subject, status, media, search, pageSize, offset, issuesOnly],
+      [moduleName, subject, status, media, search, pageSize, offset, issuesOnly, ...levelValues],
     ),
     pool.query(
       `SELECT BTRIM(COALESCE(question.value->>'module','')) AS module,
@@ -98,18 +108,18 @@ export async function GET(req: NextRequest) {
               ${statusExpression} AS status, COUNT(*)::int AS count
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) question(value)
-       WHERE source.id=1
-       GROUP BY 1,2,3 ORDER BY 1,2,3`,
+       WHERE source.id=1 AND ${levelFilter("$1")}
+       GROUP BY 1,2,3 ORDER BY 1,2,3`, levelValues,
     ),
     pool.query(
       `SELECT ${statusExpression} AS status, COUNT(*)::int AS count
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) question(value)
-      WHERE source.id=1 GROUP BY 1`,
+      WHERE source.id=1 AND ${levelFilter("$1")} GROUP BY 1`, levelValues,
     ),
       pool.query(`SELECT COUNT(*)::int AS count FROM mednexus_questions source
         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) question(value)
-        WHERE source.id=1 AND ${issueExpression}`),
+        WHERE source.id=1 AND ${levelFilter("$1")} AND ${issueExpression}`, levelValues),
     ])
     const questions = result.rows.map(row => summary(row.question as Question))
     const modules = [...new Set(taxonomy.rows.map(row => row.module).filter(Boolean))].sort()

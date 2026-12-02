@@ -1,9 +1,10 @@
 "use client"
 
+import { ALL_LEVELS } from "@/lib/levels"
 import { ContentAcademicLevels } from "@/components/admin/content-academic-levels"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react"
+import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Pencil, Plus, Search, Settings2, Trash2, X } from "lucide-react"
 import type { Question } from "@/lib/types"
 import { useQuestions } from "@/contexts/questions-context"
 
@@ -50,7 +51,9 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
   const { appendQuestionsInChunks } = useQuestions()
   const requestRef = useRef<AbortController | null>(null)
   const requestIdRef = useRef(0)
+  const summaryRequestId = useRef(0)
   const importingRef = useRef(false)
+  const [classLevel, setClassLevel] = useState("")
   const [moduleLevels, setModuleLevels] = useState<Record<string, string[]> | null>(null)
   const [summary, setSummary] = useState<Response | null>(null)
   const [expandedModule, setExpandedModule] = useState<string | null>(null)
@@ -74,21 +77,24 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
   const [error, setError] = useState("")
 
   const loadSummary = useCallback(async () => {
+    const requestId = ++summaryRequestId.current
     setLoadingSummary(true); setError("")
     const levelsRequest = fetch("/api/admin/content/academic-levels", { cache: "no-store" })
       .then(async response => {
         if (!response.ok) return
         const { groups } = await response.json() as { groups: Array<{ kind: string; id: string; levels: string[] }> }
+        if (summaryRequestId.current !== requestId) return
         setModuleLevels(Object.fromEntries(groups.filter(group => group.kind === "mcq_module").map(group => [group.id, group.levels])))
       })
       .catch(() => {})
     try {
-      const response = await fetch("/api/admin/mcq/questions?page=1&pageSize=1&status=all", { cache: "no-store" })
-      setSummary(await readResponse(response))
+      const response = await fetch(`/api/admin/mcq/questions?page=1&pageSize=1&status=all&classLevel=${encodeURIComponent(classLevel)}`, { cache: "no-store" })
+      const body = await readResponse(response)
+      if (summaryRequestId.current === requestId) setSummary(body)
       await levelsRequest
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to load the Legacy MCQ editor.") }
-    finally { setLoadingSummary(false) }
-  }, [])
+    } catch (reason) { if (summaryRequestId.current === requestId) setError(reason instanceof Error ? reason.message : "Unable to load the Legacy MCQ editor.") }
+    finally { if (summaryRequestId.current === requestId) setLoadingSummary(false) }
+  }, [classLevel])
 
   useEffect(() => { void loadSummary() }, [loadSummary])
 
@@ -100,6 +106,7 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
     const params = new URLSearchParams({ module: expandedModule, subject: expandedDiscipline, page: String(nextPage), pageSize: "50", status, sort: "module" })
     if (query.trim()) params.set("search", query.trim())
     setLoadingQuestions(true); setError("")
+    if (classLevel) params.set("classLevel", classLevel)
     try {
       const response = await fetch(`/api/admin/mcq/questions?${params}`, { cache: "no-store", signal: controller.signal })
       const body = await readResponse(response)
@@ -108,7 +115,7 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
     } catch (reason) {
       if (!controller.signal.aborted && requestId === requestIdRef.current) setError(reason instanceof Error ? reason.message : "Unable to load questions.")
     } finally { if (!controller.signal.aborted && requestId === requestIdRef.current) setLoadingQuestions(false) }
-  }, [expandedDiscipline, expandedModule, query, status])
+  }, [classLevel, expandedDiscipline, expandedModule, query, status])
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadQuestions(1), 180)
@@ -202,7 +209,12 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
       <div className="flex flex-col gap-2 md:flex-row">
         <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-border px-3"><Search size={16}/><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search the selected discipline" className="w-full bg-transparent text-sm outline-none"/></label>
         <select value={status} onChange={event=>setStatus(event.target.value)} className="h-11 rounded-xl border border-border bg-background px-3 text-sm"><option value="all">All ({allCount})</option>{statuses.map(item=><option key={item.value} value={item.value}>{item.label} ({summary?.counts[item.value] ?? 0})</option>)}</select>
-        <button onClick={()=>void loadSummary()} className={`${button} border border-border`}><RefreshCw size={15}/>Refresh</button>
+        <select aria-label="Filter MCQs by academic level" value={classLevel} onChange={event => {
+          summaryRequestId.current++; requestRef.current?.abort(); setSummary(null); setLoadingSummary(true); setLevelModule(null)
+          setClassLevel(event.target.value); setExpandedModule(null); setExpandedDiscipline(null); setQuestions([]); setPage(1); setBulkOpen(false); setScope(null)
+        }} className="h-11 rounded-xl border border-border bg-background px-3 text-sm">
+          <option value="">All levels</option>{ALL_LEVELS.map(level => <option key={level}>{level}</option>)}
+        </select>
         <button onClick={onOpenImporter} className={`${button} bg-primary text-primary-foreground`}>Import questions</button>
       </div>
       <p className="mt-2 text-xs text-muted-foreground">Legacy now loads only the discipline and page you open. {status === "all" ? `${activeCount} active questions` : `${summary?.counts[status] ?? 0} ${statuses.find(item=>item.value===status)?.label.toLowerCase()} questions`} across {visibleCategories.length} matching modules.</p>
@@ -214,7 +226,10 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
         const moduleOpen = expandedModule === category.module
         const levels = moduleLevels?.[category.module.trim() || "Unassigned"]
         return <div key={category.module} className="border-b border-border last:border-0">
-          <div className="flex items-center"><button type="button" onClick={()=>{setExpandedModule(moduleOpen?null:category.module);setExpandedDiscipline(null);setQuestions([])}} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-4 text-left hover:bg-muted/50">{moduleOpen?<ChevronDown size={17}/>:<ChevronRight size={17}/>}<span className="min-w-0 flex-1"><b className="block truncate">{category.module || "Unassigned module"}</b><span className="text-xs text-muted-foreground">{category.disciplines.length} disciplines · {category.count} questions{moduleLevels && <> · {levels?.length ? levels.join(", ") : "No level assigned"}</>}</span></span></button><button type="button" onClick={()=>selectScope(category)} className="mr-3 rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Manage ${category.module} module`} title="Select entire module"><Settings2 size={16}/></button><button type="button" onClick={() => setLevelModule(category.module.trim() || "Unassigned")} className="mr-3 rounded-lg border border-border px-2 py-2 text-xs font-semibold" aria-label={`Reassign levels for ${category.module}`}>Reassign levels</button></div>
+          <div className="flex items-center"><button type="button" onClick={()=>{setExpandedModule(moduleOpen?null:category.module);setExpandedDiscipline(null);setQuestions([])}} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-4 text-left hover:bg-muted/50">{moduleOpen?<ChevronDown size={17}/>:<ChevronRight size={17}/>}<span className="min-w-0 flex-1"><b className="block truncate">{category.module || "Unassigned module"}</b><span className="text-xs text-muted-foreground">{category.disciplines.length} disciplines · {category.count} questions{moduleLevels && <> · {levels?.length ? levels.join(", ") : "No level assigned"}</>}</span></span></button><button type="button" onClick={()=>selectScope(category)} className="mr-3 rounded-lg border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Manage ${category.module} module`} title="Select entire module"><Settings2 size={16}/></button><button type="button" onClick={() => setLevelModule(current => current === category.module ? null : category.module)} aria-expanded={levelModule === category.module} className="mr-3 rounded-lg border border-border px-2 py-2 text-xs font-semibold" aria-label={`Reassign levels for ${category.module}`}>Reassign levels <ChevronDown size={12} className="inline" /></button></div>
+          {levelModule === category.module && <div className="border-t border-border bg-muted/20 p-3">
+            <ContentAcademicLevels moduleName={category.module.trim() || "Unassigned"} onLevelsSaved={() => void loadSummary()} />
+          </div>}
           {moduleOpen ? <div className="border-t border-border bg-muted/20 p-2">{category.disciplines.map(discipline => {
             const disciplineOpen = expandedDiscipline === discipline.subject
             return <div key={discipline.subject} className="mb-1 overflow-hidden rounded-xl border border-border bg-background last:mb-0">
@@ -230,12 +245,6 @@ export function LegacyMcqWorkspace({ pendingImport, onPendingImportConsumed, onO
       })}
       {!loadingSummary && visibleCategories.length===0?<p className="p-10 text-center text-sm text-muted-foreground">No modules or disciplines contain {status === "all" ? "questions" : `${statuses.find(item=>item.value===status)?.label.toLowerCase()} questions`}.</p>:null}
     </section>
-    {levelModule !== null && <div role="dialog" aria-modal="true" aria-label="Reassign module levels" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-background p-5">
-        <div className="mb-3 flex justify-between gap-3"><h2 className="font-bold">Reassign module levels</h2><button type="button" aria-label="Close level assignment" onClick={() => setLevelModule(null)}><X size={18}/></button></div>
-        <ContentAcademicLevels moduleName={levelModule} onLevelsSaved={() => void loadSummary()} />
-      </div>
-    </div>}
     {bulkOpen && scope ? <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="legacy-bulk-title"><div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-2xl"><div className="flex items-start justify-between gap-3"><div><h2 id="legacy-bulk-title" className="text-lg font-bold">Manage selected {scope.subject ? "discipline" : "module"}</h2><p className="text-sm text-muted-foreground">{scope.subject ? `${scope.subject} · ${scope.module}` : scope.module} · {scope.count} questions</p></div><button type="button" onClick={()=>setBulkOpen(false)} aria-label="Close bulk editor" className="rounded-lg p-2 hover:bg-muted"><X size={18}/></button></div>
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{statuses.map(item=><button type="button" key={item.value} disabled={savingBulk} onClick={()=>void bulk("status",{status:item.value})} className="rounded-xl border border-border px-2 py-2 text-xs font-semibold hover:border-primary hover:bg-primary/5 disabled:opacity-50">{item.label}<span className="mt-1 block font-normal text-muted-foreground">{scope.statusCounts[item.value] ?? 0}</span></button>)}</div>
       <div className="mt-5 space-y-4 border-t border-border pt-4"><div><label className="mb-1 block text-sm font-semibold">Rename {scope.subject ? "discipline" : "module"}</label><div className="flex gap-2"><input value={renameValue} onChange={event=>setRenameValue(event.target.value)} className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm"/><button type="button" disabled={savingBulk||!renameValue.trim()} onClick={()=>void bulk("move",scope.subject?{module:scope.module,subject:renameValue.trim()}:{module:renameValue.trim()})} className={`${button} bg-primary text-primary-foreground disabled:opacity-50`}>Rename</button></div></div>

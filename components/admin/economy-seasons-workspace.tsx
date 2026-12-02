@@ -33,7 +33,6 @@ type Season = {
   opening_grant: number;
   minimum_eligible_questions: number;
   monthly_rewards: number[];
-  seasonal_rewards: number[];
   member_count: number;
   currency_supply: string;
   currency_earned: string;
@@ -122,8 +121,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
     [openingGrant, setOpeningGrant] = useState(500),
     [startsAt, setStartsAt] = useState(""),
     [minimum, setMinimum] = useState(300),
-    [monthly, setMonthly] = useState([500, 300, 200, 100]),
-    [seasonal, setSeasonal] = useState([3000, 2000, 1000, 250]);
+    [monthly, setMonthly] = useState([500, 300, 200, 100]);
   const previousMonth = new Date(
     Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1),
   )
@@ -135,8 +133,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
     ),
     [payoutConfirmation, setPayoutConfirmation] = useState("");
   const [activeMinimum, setActiveMinimum] = useState(300),
-    [activeMonthly, setActiveMonthly] = useState<number[]>([]),
-    [activeSeasonal, setActiveSeasonal] = useState<number[]>([]);
+    [activeMonthly, setActiveMonthly] = useState<number[]>([]);
   const [npConfig, setNPConfig] = useState<Record<string, unknown>>({}),
     [xpConfig, setXPConfig] = useState<Record<string, unknown>>({}),
     [configReason, setConfigReason] = useState(""),
@@ -184,7 +181,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
     if (data?.activeSeason) {
       setActiveMinimum(data.activeSeason.minimum_eligible_questions);
       setActiveMonthly(data.activeSeason.monthly_rewards);
-      setActiveSeasonal(data.activeSeason.seasonal_rewards);
     }
   }, [data?.activeSeason]);
   const choose = (next: Tab) => {
@@ -456,21 +452,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                   set={setActiveMonthly}
                 />
               </div>
-            </details>
-            <details className={card}>
-              <summary className="cursor-pointer text-lg font-bold">
-                Seasonal rewards
-              </summary>
-              <p className="text-sm text-muted-foreground">
-                Set the school-wide ranking prizes paid when a season closes.
-              </p>
-              <div className="mt-4">
-                <RewardTable
-                  title="Seasonal NP rewards"
-                  value={activeSeasonal}
-                  set={setActiveSeasonal}
-                />
-              </div>
               {canReset && active && (
                 <button
                   disabled={busy === "rules"}
@@ -482,7 +463,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                           seasonId: active.id,
                           minimumEligibleQuestions: activeMinimum,
                           monthlyRewards: activeMonthly,
-                          seasonalRewards: activeSeasonal,
                         },
                         "rules",
                       )
@@ -1010,13 +990,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                 set={setMonthly}
               />
             </div>
-            <div className="sm:col-span-2">
-              <RewardTable
-                title="Seasonal NP rewards"
-                value={seasonal}
-                set={setSeasonal}
-              />
-            </div>
           </div>
           <button
             disabled={
@@ -1032,7 +1005,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                     openingGrant,
                     minimumEligibleQuestions: minimum,
                     monthlyRewards: monthly,
-                    seasonalRewards: seasonal,
                     startsAt: startsAt || new Date().toISOString(),
                   },
                   "create",
@@ -1108,7 +1080,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
         >
           <p className="text-sm text-muted-foreground">
             {
-              "Seasonal rewards will finalize. NP, purchases, cosmetics, and lifetime XP remain."
+              "NP, purchases, cosmetics, and lifetime XP carry forward."
             }
           </p>
           {impact ? (

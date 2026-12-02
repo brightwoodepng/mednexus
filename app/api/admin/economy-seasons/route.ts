@@ -28,30 +28,6 @@ async function validateGiftRows(client:import("pg").PoolClient,rows:GiftInput[])
   return {valid:errors.length===0,errors,rows:rows.map((row,index)=>({...row,row:index+1,learner:byIndex.get(row.indexNumber.toLowerCase())??null})),totalNP:rows.reduce((sum,row)=>sum+(Number.isInteger(row.amount)?row.amount:0),0)}
 }
 
-async function awardSeasonWinners(client: import("pg").PoolClient, season: Record<string,unknown>, administrator:string) {
-  const rewards = Array.isArray(season.seasonal_rewards) ? season.seasonal_rewards.map(Number) : []
-  if (!rewards.length) return
-  const winners = await client.query(`WITH xp AS (
-      SELECT user_id,SUM(amount)::bigint total_xp FROM mednexus_xp_transactions WHERE season_id=$1 AND competitive=TRUE GROUP BY user_id
-    ),activity AS (
-      SELECT user_id,SUM(questions_answered)::bigint questions,SUM(correct_answers)::bigint correct FROM mednexus_daily_activity WHERE season_id=$1 GROUP BY user_id
-    ) SELECT r.uid,r.name,COALESCE(xp.total_xp,0) total_xp,ROW_NUMBER() OVER(ORDER BY COALESCE(xp.total_xp,0) DESC,
-      CASE WHEN COALESCE(activity.questions,0)>0 THEN activity.correct::numeric/activity.questions ELSE 0 END DESC,r.uid) place
-      FROM mednexus_registered_users r JOIN xp ON xp.user_id=r.uid JOIN activity ON activity.user_id=r.uid
-      WHERE r.status='approved' AND COALESCE(activity.questions,0)>=$2 ORDER BY place LIMIT $3`,
-    [season.id, Number(season.minimum_eligible_questions ?? 300), rewards.length])
-  const runId=randomUUID(),config=await getActiveEconomyConfig(client),approved=await client.query("SELECT COUNT(*)::int count FROM mednexus_registered_users WHERE status='approved'")
-  const totalNP=winners.rows.reduce((sum,winner)=>sum+(rewards[Number(winner.place)-1]??0),0)
-  await client.query(`INSERT INTO mednexus_economy_reward_runs(id,season_id,reward_type,period_key,config_version,eligible_count,excluded_count,total_np,executed_by) VALUES($1,$2,'seasonal',$2,$3,$4,$5,$6,$7)`,[runId,season.id,config.version,winners.rowCount??0,Math.max(0,Number(approved.rows[0]?.count??0)-(winners.rowCount??0)),totalNP,administrator])
-  for (const winner of winners.rows) {
-    const amount = rewards[Number(winner.place)-1] ?? 0
-    if (amount <= 0) continue
-    await applyNPCredits(client,winner.uid,[{source:"leaderboard_reward",sourceId:`season:${season.id}:place:${winner.place}`,amount,countsTowardClinicalRank:false,ceilingPolicy:"exempt",metadata:{seasonId:season.id,place:Number(winner.place),xp:Number(winner.total_xp),rewardCategory:"season_winner"}}])
-    await client.query(`INSERT INTO mednexus_economy_reward_recipients(run_id,user_id,place,score,np_amount) VALUES($1,$2,$3,$4,$5)`,[runId,winner.uid,winner.place,winner.total_xp,amount])
-    await client.query(`INSERT INTO mednexus_user_notifications(id,user_id,type,message,action_url,action_label) VALUES($1,$2,'leaderboard',$3,'/?hub=rankings','View rankings') ON CONFLICT DO NOTHING`,[`season-winner-${season.id}-${winner.uid}`,winner.uid,`Season complete — you placed #${winner.place} and earned ${amount} NP.`])
-  }
-}
-
 async function monthlyPreview(client: import("pg").PoolClient,season:Record<string,unknown>,month:string){
   if(!/^\d{4}-\d{2}$/.test(month))throw new Error("Choose a valid completed month.")
   const start=new Date(`${month}-01T00:00:00Z`),end=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,1))
@@ -90,7 +66,7 @@ function loadFailure(error:unknown){
 
 async function payload(){
   const [seasons,dryRun,config,revisions,rewardRuns,gifts,learners]=await Promise.all([
-    pool.query(`SELECT s.id,s.name,s.economy_version,s.status,s.starts_at,s.ends_at,s.created_at,s.activated_at,s.opening_grant,s.minimum_eligible_questions,s.monthly_rewards,s.seasonal_rewards,
+    pool.query(`SELECT s.id,s.name,s.economy_version,s.status,s.starts_at,s.ends_at,s.created_at,s.activated_at,s.opening_grant,s.minimum_eligible_questions,s.monthly_rewards,
       COUNT(w.user_id)::int member_count,COALESCE(SUM(w.balance),0)::bigint currency_supply,
       COALESCE(SUM(w.lifetime_earned),0)::bigint currency_earned,
       c.executed_at cutover_completed_at FROM mednexus_economy_seasons s
@@ -144,7 +120,7 @@ export async function POST(req:NextRequest){
       const target=await pool.query("SELECT * FROM mednexus_economy_seasons WHERE id=$1 AND status='planned'",[String(body.seasonId??"")]),current=await pool.query("SELECT * FROM mednexus_economy_seasons WHERE status='active'")
       if(!target.rows[0]||!current.rows[0])return failure("Choose a planned season and an active season.","INVALID_SEASON_SELECTION")
       const [learners,balance]=await Promise.all([pool.query("SELECT COUNT(*)::int count FROM mednexus_registered_users WHERE status='approved'"),pool.query("SELECT COALESCE(SUM(balance),0)::bigint total FROM mednexus_season_wallets WHERE season_id=$1",[current.rows[0].id])])
-      return NextResponse.json({ok:true,impact:{affectedLearners:Number(learners.rows[0]?.count??0),carriedNP:Number(balance.rows[0]?.total??0),openingGrantPerLearner:Number(target.rows[0].opening_grant),openingGrantTotal:Number(learners.rows[0]?.count??0)*Number(target.rows[0].opening_grant),seasonalRewardTotal:(target.rows[0].seasonal_rewards??[]).reduce((sum:number,value:unknown)=>sum+Number(value),0)},retryable:false})
+      return NextResponse.json({ok:true,impact:{affectedLearners:Number(learners.rows[0]?.count??0),carriedNP:Number(balance.rows[0]?.total??0),openingGrantPerLearner:Number(target.rows[0].opening_grant),openingGrantTotal:Number(learners.rows[0]?.count??0)*Number(target.rows[0].opening_grant)},retryable:false})
     }
     if(action==="edit_season"){
       const seasonId=String(body.seasonId??""),name=String(body.name??"").trim(),startsAt=new Date(String(body.startsAt??"")),openingGrant=Number(body.openingGrant)
@@ -154,9 +130,9 @@ export async function POST(req:NextRequest){
     }
     if(action==="update_rules"){
       const seasonId=String(body.seasonId??""),minimumEligibleQuestions=Number(body.minimumEligibleQuestions)
-      const monthlyRewards=Array.isArray(body.monthlyRewards)?body.monthlyRewards.map(Number):[],seasonalRewards=Array.isArray(body.seasonalRewards)?body.seasonalRewards.map(Number):[]
-      if(!seasonId||!Number.isInteger(minimumEligibleQuestions)||minimumEligibleQuestions<1||minimumEligibleQuestions>100000||!validRewards(monthlyRewards)||!validRewards(seasonalRewards))return NextResponse.json({error:"Enter valid eligibility and reward amounts."},{status:400})
-      const client=await pool.connect();try{await client.query("BEGIN");const updated=await client.query(`UPDATE mednexus_economy_seasons SET minimum_eligible_questions=$2,monthly_rewards=$3::jsonb,seasonal_rewards=$4::jsonb WHERE id=$1 AND status IN ('planned','active') RETURNING id`,[seasonId,minimumEligibleQuestions,JSON.stringify(monthlyRewards),JSON.stringify(seasonalRewards)]);if(!updated.rowCount)throw new Error("Choose an active or planned season.");await auditAdmin(client,admin.uid,"update","economy_rules",seasonId,{minimumEligibleQuestions,monthlyRewards,seasonalRewards});await client.query("COMMIT")}catch(error){await client.query("ROLLBACK");throw error}finally{client.release()}return NextResponse.json({ok:true,...await payload()})
+      const monthlyRewards=Array.isArray(body.monthlyRewards)?body.monthlyRewards.map(Number):[]
+      if(!seasonId||!Number.isInteger(minimumEligibleQuestions)||minimumEligibleQuestions<1||minimumEligibleQuestions>100000||!validRewards(monthlyRewards))return NextResponse.json({error:"Enter valid eligibility and reward amounts."},{status:400})
+      const client=await pool.connect();try{await client.query("BEGIN");const updated=await client.query(`UPDATE mednexus_economy_seasons SET minimum_eligible_questions=$2,monthly_rewards=$3::jsonb WHERE id=$1 AND status IN ('planned','active') RETURNING id`,[seasonId,minimumEligibleQuestions,JSON.stringify(monthlyRewards)]);if(!updated.rowCount)throw new Error("Choose an active or planned season.");await auditAdmin(client,admin.uid,"update","economy_rules",seasonId,{minimumEligibleQuestions,monthlyRewards});await client.query("COMMIT")}catch(error){await client.query("ROLLBACK");throw error}finally{client.release()}return NextResponse.json({ok:true,...await payload()})
     }
     if(action==="gift_np"||action==="gift_nt"){
       const rows=giftRows(body),client=await pool.connect(),batchId=rows.length>1?randomUUID():null
@@ -173,15 +149,15 @@ export async function POST(req:NextRequest){
     if(action==="create"){
       const name=typeof body.name==="string"?body.name.trim():"",version=typeof body.economyVersion==="string"?body.economyVersion.trim():""
       const openingGrant=Number(body.openingGrant),startsAt=typeof body.startsAt==="string"?new Date(body.startsAt):new Date(),minimumEligibleQuestions=Number(body.minimumEligibleQuestions)
-      const monthlyRewards=Array.isArray(body.monthlyRewards)?body.monthlyRewards.map(Number):[],seasonalRewards=Array.isArray(body.seasonalRewards)?body.seasonalRewards.map(Number):[]
-      if(name.length<3||!version||!Number.isInteger(openingGrant)||openingGrant<0||openingGrant>100000||!Number.isInteger(minimumEligibleQuestions)||minimumEligibleQuestions<1||minimumEligibleQuestions>100000||!validRewards(monthlyRewards)||!validRewards(seasonalRewards)||Number.isNaN(startsAt.getTime()))return NextResponse.json({error:"Enter valid season details, eligibility, and winner rewards."},{status:400})
+      const monthlyRewards=Array.isArray(body.monthlyRewards)?body.monthlyRewards.map(Number):[]
+      if(name.length<3||!version||!Number.isInteger(openingGrant)||openingGrant<0||openingGrant>100000||!Number.isInteger(minimumEligibleQuestions)||minimumEligibleQuestions<1||minimumEligibleQuestions>100000||!validRewards(monthlyRewards)||Number.isNaN(startsAt.getTime()))return NextResponse.json({error:"Enter valid season details, eligibility, and winner rewards."},{status:400})
       const id=`${slug(name)}-${Date.now().toString(36)}`
       const client=await pool.connect()
       try{
         await client.query("BEGIN");await client.query("SELECT pg_advisory_xact_lock(hashtext('mednexus:economy-season-plan'))")
         const duplicate=await client.query("SELECT 1 FROM mednexus_economy_seasons WHERE status='planned' AND (LOWER(name)=LOWER($1) OR LOWER(economy_version)=LOWER($2))",[name,version])
         if(duplicate.rowCount)throw new Error("A planned season already uses this name or economy version.")
-        await client.query(`INSERT INTO mednexus_economy_seasons(id,name,economy_version,status,starts_at,created_by,opening_grant,minimum_eligible_questions,monthly_rewards,seasonal_rewards) VALUES($1,$2,$3,'planned',$4,$5,$6,$7,$8::jsonb,$9::jsonb)`,[id,name,version,startsAt.toISOString(),admin.uid,openingGrant,minimumEligibleQuestions,JSON.stringify(monthlyRewards),JSON.stringify(seasonalRewards)])
+        await client.query(`INSERT INTO mednexus_economy_seasons(id,name,economy_version,status,starts_at,created_by,opening_grant,minimum_eligible_questions,monthly_rewards) VALUES($1,$2,$3,'planned',$4,$5,$6,$7,$8::jsonb)`,[id,name,version,startsAt.toISOString(),admin.uid,openingGrant,minimumEligibleQuestions,JSON.stringify(monthlyRewards)])
         await auditAdmin(client,admin.uid,"create","economy_season",id,{name,version,openingGrant,startsAt:startsAt.toISOString()})
         await client.query("COMMIT")
       }catch(error){await client.query("ROLLBACK");throw error}finally{client.release()}
@@ -199,14 +175,13 @@ export async function POST(req:NextRequest){
       if(!current)throw new Error("No active season is available to close.")
       const migrationId=`season-cutover-${current.id}-to-${target.id}`
       const repeated=await client.query("SELECT 1 FROM mednexus_economy_cutovers WHERE migration_id=$1",[migrationId]);if(repeated.rowCount)throw new Error("This season reset was already completed.")
-      await awardSeasonWinners(client,current,admin.uid)
       const before=await client.query("SELECT COALESCE(SUM(balance),0)::bigint total FROM mednexus_season_wallets WHERE season_id=$1",[current.id])
-      await client.query(`INSERT INTO mednexus_economy_season_archives(season_id,user_id,closing_balance,lifetime_np,rank_points,login_streak,longest_streak,mcq_activity,game_personal_bests,bounty_progress,weekly_goal_progress,inventory_value,closing_leaderboard_position,migration_id)
+      await client.query(`INSERT INTO mednexus_economy_season_archives(season_id,user_id,closing_balance,lifetime_np,rank_points,login_streak,longest_streak,mcq_activity,game_personal_bests,bounty_progress,weekly_goal_progress,inventory_value,migration_id)
         SELECT $1,r.uid,COALESCE(w.balance,0),COALESCE(w.lifetime_earned,0),COALESCE((SELECT SUM(x.amount) FROM mednexus_xp_transactions x WHERE x.season_id=$1 AND x.user_id=r.uid AND x.competitive=TRUE),0),r.login_streak,r.longest_streak,COALESCE(p.data,'{}'),
         COALESCE((SELECT jsonb_agg(to_jsonb(g)) FROM mednexus_game_personal_bests g WHERE g.user_id=r.uid AND g.season_id=$1),'[]'),
         COALESCE((SELECT jsonb_agg(to_jsonb(b)) FROM mednexus_bounty_progress b WHERE b.uid=r.uid AND b.season_id=$1),'[]'),
         COALESCE((SELECT jsonb_agg(to_jsonb(q)) FROM mednexus_weekly_goal_progress q WHERE q.uid=r.uid AND q.season_id=$1),'[]'),
-        COALESCE((SELECT SUM(i.quantity) FROM mednexus_user_inventory i WHERE i.uid=r.uid),0),ROW_NUMBER() OVER(ORDER BY COALESCE((SELECT SUM(x.amount) FROM mednexus_xp_transactions x WHERE x.season_id=$1 AND x.user_id=r.uid AND x.competitive=TRUE),0) DESC,r.uid),$2
+        COALESCE((SELECT SUM(i.quantity) FROM mednexus_user_inventory i WHERE i.uid=r.uid),0),$2
         FROM mednexus_registered_users r LEFT JOIN mednexus_season_wallets w ON w.user_id=r.uid AND w.season_id=$1 LEFT JOIN mednexus_progress p ON p.uid=r.uid
         WHERE r.status='approved' ON CONFLICT(season_id,user_id) DO NOTHING`,[current.id,migrationId])
       await client.query("UPDATE mednexus_economy_seasons SET status='closed',ends_at=NOW() WHERE id=$1",[current.id])

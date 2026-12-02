@@ -1,5 +1,6 @@
 "use client"
 
+import { CLASS_LEVELS } from "@/lib/levels"
 import { useState, useMemo, useEffect } from "react"
 import { useApp } from "@/contexts/app-context"
 import { useQuestions } from "@/contexts/questions-context"
@@ -59,6 +60,48 @@ function ExamScores({ scores }: { scores: ExamScore[] }) {
 }
 
 // ── Profile Header ───────────────────────────────────────────────────────────
+
+function ProfileAcademicLevel() {
+  const { user } = useApp()
+  const [level, setLevel] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  if (user?.role !== "user" || !user.sessionVerified || user.classLevel === "Entrance Level") return null
+  const current = user.classLevel ?? ""
+  const selected = level || current
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    if (selected === current || !selected) return
+    setSaving(true)
+    setError("")
+    try {
+      const response = await fetch("/api/auth/class-level", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ classLevel: selected }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error ?? "Unable to change academic level.")
+      try { localStorage.setItem("mednexus-class-level", data.classLevel) } catch {}
+      window.location.reload()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to change academic level.")
+      setSaving(false)
+    }
+  }
+
+  return <form onSubmit={save} className="mt-3 space-y-2">
+    <label className="block text-xs font-semibold" htmlFor="profile-academic-level">Academic level</label>
+    <div className="flex flex-wrap gap-2">
+      <select id="profile-academic-level" value={selected} onChange={e => setLevel(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2 text-sm">
+        <option value="">Choose a level</option>{CLASS_LEVELS.map(value => <option key={value}>{value}</option>)}
+      </select>
+      <button type="submit" disabled={saving || !selected || selected === current} className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{saving ? "Saving…" : "Save level"}</button>
+    </div>
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+  </form>
+}
 
 function ProfileHeader() {
   const { user, updateName, signOutUser } = useApp()
@@ -127,6 +170,7 @@ function ProfileHeader() {
 
           {/* Identity column */}
           <div className="w-full min-w-0 flex-1 text-left">
+          <ProfileAcademicLevel />
           {editing ? (
             <form onSubmit={saveName} className="mb-1 flex min-w-0 items-center gap-1.5 sm:gap-2">
               <input

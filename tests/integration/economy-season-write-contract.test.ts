@@ -47,7 +47,7 @@ describe("active economy season write contract", () => {
     ])
 
     expect(bounties).toContain("season_id = $1")
-    expect(leaderboard).toContain("WHERE season_id = $1")
+    expect(leaderboard).toContain("competitive=TRUE AND season_id = $2")
     expect(notifications).toContain("FROM mednexus_season_wallets WHERE season_id = $1")
     expect(notifications).not.toContain("FROM mednexus_wallet ")
   })

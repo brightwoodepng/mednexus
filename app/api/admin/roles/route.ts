@@ -11,7 +11,8 @@ async function getPool() {
 }
 
 export async function GET(req: NextRequest) {
-  if (!await requireAdminRequest(req, "manage_system")) return adminAccessDenied(req)
+  const actor = await requireAdminRequest(req, "manage_system")
+  if (!actor) return adminAccessDenied(req)
 
   try {
     const queryStartedAt = performance.now()
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
       [pageSize, offset, search, roleFilter],
     )
     const payload = {
+      actorRole: actor.role,
       permissions: ADMIN_PERMISSIONS,
       baselines: { STUDENT: [], ADMIN: ADMIN_PERMISSIONS.filter(permission => permission !== "manage_system"), SUPER_ADMIN: ADMIN_PERMISSIONS },
       users: result.rows.map(({ total_count: _total, ...user }) => user),
@@ -68,19 +70,24 @@ export async function PATCH(req: NextRequest) {
     if (body.confirmed !== true) return NextResponse.json({ error: "Role and permission changes require confirmation" }, { status: 400 })
 
     const pool = await getPool()
-    const target = await pool.query("SELECT role FROM mednexus_registered_users WHERE uid = $1", [body.uid])
-    if (!target.rowCount) return NextResponse.json({ error: "User not found" }, { status: 404 })
-    // A delegated system manager cannot create or modify the break-glass role.
-    if (actor.role !== "SUPER_ADMIN" && (target.rows[0].role === "SUPER_ADMIN" || body.role === "SUPER_ADMIN")) {
-      return NextResponse.json({ error: "Only a super administrator can change SUPER_ADMIN accounts" }, { status: 403 })
-    }
-
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('mednexus:admin-role-changes'))")
+      const target = await client.query("SELECT role FROM mednexus_registered_users WHERE uid = $1 FOR UPDATE", [body.uid])
+      if (!target.rowCount) {
+        await client.query("ROLLBACK")
+        return NextResponse.json({ error: "User not found" }, { status: 404 })
+      }
+      const currentActor = await client.query("SELECT role FROM mednexus_registered_users WHERE uid = $1 AND status='approved'", [actor.uid])
+      if (!currentActor.rowCount || currentActor.rows[0].role !== "SUPER_ADMIN" &&
+        (actor.role === "SUPER_ADMIN" || target.rows[0].role === "SUPER_ADMIN" || body.role === "SUPER_ADMIN")) {
+        await client.query("ROLLBACK")
+        return NextResponse.json({ error: "Only a super administrator can change SUPER_ADMIN accounts" }, { status: 403 })
+      }
       if (body.role !== undefined) {
         if (target.rows[0].role === "SUPER_ADMIN" && body.role !== "SUPER_ADMIN") {
-          const remaining = await client.query("SELECT COUNT(*)::int AS count FROM mednexus_registered_users WHERE role = 'SUPER_ADMIN'")
+          const remaining = await client.query("SELECT COUNT(*)::int AS count FROM mednexus_registered_users WHERE role = 'SUPER_ADMIN' AND status = 'approved'")
           if (remaining.rows[0].count <= 1) throw new Error("Cannot demote the final remaining SUPER_ADMIN")
         }
         await client.query("UPDATE mednexus_registered_users SET role = $1 WHERE uid = $2", [body.role, body.uid])

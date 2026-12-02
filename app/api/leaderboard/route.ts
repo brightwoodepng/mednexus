@@ -1,10 +1,11 @@
+import { isValidLevel } from "@/lib/levels"
 import { NextRequest, NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { authenticateRequest, authError, requireRegisteredUser } from "@/lib/request-auth"
 import { getActiveSeason, type EconomySeason } from "@/lib/economy-seasons"
 import { measuredJson } from "@/lib/api-efficiency"
 
-type RankingTab = "season" | "weekly" | "monthly" | "alltime"
+type RankingTab = "weekly" | "monthly" | "alltime"
 
 type LeaderboardDiagnostic = "ECONOMY_SEASON_MISSING" | "ECONOMY_SCHEMA_NOT_READY" | "LEADERBOARD_DATA_INVALID"
 
@@ -174,85 +175,6 @@ async function periodLeaderboard(viewerUid: string | null, season: EconomySeason
   return { entries, viewerEntry, tab }
 }
 
-async function seasonLeaderboard(viewerUid: string | null, season: EconomySeason) {
-  const accuracySql = `
-    CASE
-      WHEN COALESCE(activity.questions, 0) = 0 THEN 0
-      ELSE ROUND(100.0 * activity.correct / NULLIF(activity.questions, 0))
-    END
-  `
-  const activityCte = `WITH xp AS (
-    SELECT user_id,SUM(amount)::bigint AS total_xp FROM mednexus_xp_transactions
-    WHERE season_id=$1 AND competitive=TRUE GROUP BY user_id
-  ), activity AS (
-    SELECT user_id, SUM(questions_answered)::bigint AS questions,
-           SUM(correct_answers)::bigint AS correct
-    FROM mednexus_daily_activity
-    WHERE season_id = $1
-    GROUP BY user_id
-  )`
-  const entries = await cachedPublicEntries(`${season.id}:season`, async () => {
-    const publicResult = await pool.query(`
-      ${activityCte}, ranked AS (
-      SELECT r.uid, r.name, r.level, r.class_level,
-             COALESCE(xp.total_xp, 0) AS total_xp,
-             c.equipped_title, c.equipped_frame, c.equipped_highlight, c.equipped_avatar,
-             ${accuracySql} AS accuracy,
-             ROW_NUMBER() OVER (
-               ORDER BY COALESCE(xp.total_xp, 0) DESC, ${accuracySql} DESC, r.uid ASC
-             ) AS public_rank
-      FROM mednexus_registered_users r
-      LEFT JOIN xp ON xp.user_id = r.uid
-      LEFT JOIN mednexus_user_cosmetics c ON c.uid = r.uid
-      LEFT JOIN activity ON activity.user_id = r.uid
-      WHERE r.is_private = FALSE AND r.status = 'approved' AND COALESCE(xp.total_xp, 0) > 0 AND COALESCE(activity.questions,0) >= $2
-    )
-      SELECT uid,name,level,class_level,total_xp,accuracy,
-             equipped_title,equipped_frame,equipped_highlight,equipped_avatar,public_rank
-      FROM ranked WHERE public_rank <= 50 ORDER BY public_rank
-      LIMIT 50
-    `, [season.id, season.minimumEligibleQuestions])
-    return publicResult.rows.map(allTimeEntry)
-  })
-  let viewerEntry = viewerUid ? entries.find((entry) => entry.uid === viewerUid) ?? null : null
-
-  if (viewerUid && !viewerEntry) {
-    const viewerResult = await pool.query(`
-      ${activityCte}
-      SELECT r.uid, r.name, r.level, r.class_level,
-             COALESCE(xp.total_xp, 0) AS total_xp,
-             c.equipped_title, c.equipped_frame, c.equipped_highlight, c.equipped_avatar,
-             ${accuracySql} AS accuracy
-      FROM mednexus_registered_users r
-      LEFT JOIN xp ON xp.user_id = r.uid
-      LEFT JOIN mednexus_user_cosmetics c ON c.uid = r.uid
-      LEFT JOIN activity ON activity.user_id = r.uid
-      WHERE r.uid = $2
-    `, [season.id, viewerUid])
-    const viewer = viewerResult.rows[0]
-    if (viewer) {
-      const rankResult = await pool.query(`
-        ${activityCte}
-        SELECT 1 + COUNT(*)::int AS exact_rank
-        FROM (
-          SELECT r.uid, COALESCE(xp.total_xp, 0) AS total_xp, ${accuracySql} AS accuracy
-          FROM mednexus_registered_users r
-          LEFT JOIN xp ON xp.user_id = r.uid
-          LEFT JOIN activity ON activity.user_id = r.uid
-          WHERE r.is_private = FALSE AND r.status = 'approved' AND COALESCE(activity.questions,0) >= $5
-        ) public
-        WHERE public.total_xp > $2
-           OR (public.total_xp = $2 AND public.accuracy > $3)
-           OR (public.total_xp = $2 AND public.accuracy = $3 AND public.uid < $4)
-      `, [season.id, Number(viewer.total_xp ?? 0), Number(viewer.accuracy ?? 0), viewerUid, season.minimumEligibleQuestions])
-      viewer.public_rank = Number(rankResult.rows[0]?.exact_rank ?? 1)
-      viewerEntry = allTimeEntry(viewer)
-    }
-  }
-
-  return { entries, viewerEntry, tab: "season" as const }
-}
-
 /** Lifetime competition is the sum of all verified competitive XP. */
 async function allTimeLeaderboard(viewerUid: string | null, classLevel: string | null) {
   const commonCtes = `
@@ -323,31 +245,32 @@ export async function GET(req: NextRequest) {
   let seasonId: string | null = null
   try {
     const requested = req.nextUrl.searchParams.get("tab")
-    tab = requested === "monthly" || requested === "weekly" || requested === "season" ? requested : "alltime"
+    tab = requested === "monthly" || requested === "weekly" ? requested : "alltime"
     const scope = req.nextUrl.searchParams.get("scope") === "class" ? "class" : "everyone"
-    if (scope === "class" && tab === "season") {
-      return NextResponse.json({ error: "Season standings are school-wide" }, { status: 400 })
-    }
+    const requestedLevel = scope === "class" ? req.nextUrl.searchParams.get("classLevel") : null
+    if (requestedLevel && !isValidLevel(requestedLevel)) return NextResponse.json({ error: "Invalid academic level" }, { status: 400 })
     const hasCredential = Boolean(req.headers.get("x-session-token") || req.headers.get("x-guest-token"))
     const auth = scope === "class" ? await requireRegisteredUser(req) : authenticateRequest(req.headers)
     if ((hasCredential || scope === "class") && !auth) return authError()
+    if (requestedLevel && auth?.role !== "ADMIN" && auth?.role !== "SUPER_ADMIN") {
+      return NextResponse.json({ error: "Only administrators can select another class." }, { status: 403 })
+    }
     viewerUid = auth?.uid ?? null
     const viewer = viewerUid && !auth?.isGuest ? (await pool.query(
       `SELECT is_private, COALESCE(NULLIF(class_level, ''), level) AS class_level
          FROM mednexus_registered_users WHERE uid = $1 AND status = 'approved'`,
       [viewerUid],
     )).rows[0] : null
-    const classLevel = scope === "class" ? viewer?.class_level || null : null
+    const classLevel = scope === "class" ? requestedLevel || viewer?.class_level || null : null
     if (scope === "class" && !classLevel) {
       return NextResponse.json({ error: "Academic level is required", code: "CLASS_LEVEL_REQUIRED" }, { status: 403 })
     }
     const season = tab === "alltime" ? null : await getActiveSeason(pool)
     seasonId = season?.id ?? null
+    const rankingViewer = classLevel && classLevel !== viewer?.class_level ? null : viewerUid
     const data = tab === "alltime"
-      ? await allTimeLeaderboard(viewerUid, classLevel)
-      : tab === "season"
-        ? await seasonLeaderboard(viewerUid, season!)
-        : await periodLeaderboard(viewerUid, season!, tab, classLevel)
+      ? await allTimeLeaderboard(rankingViewer, classLevel)
+      : await periodLeaderboard(rankingViewer, season!, tab, classLevel)
 
     const viewerIsPrivate = viewer?.is_private === true
     const visibleEntries = viewerIsPrivate
