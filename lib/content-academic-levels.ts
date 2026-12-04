@@ -48,11 +48,14 @@ export function academicAccessEnabled() {
 }
 
 export async function learnerAcademicLevel(auth: { uid: string; isGuest: boolean } | null) {
-  if (!auth || auth.isGuest) return ""
+  if (!auth) return ""
   const { default: pool } = await import("@/lib/db")
   const { rows } = await pool.query<{ level: string }>(
-    `SELECT COALESCE(NULLIF(class_level, ''), level) AS level
-     FROM mednexus_registered_users WHERE uid = $1 AND status = 'approved'`,
+    auth.isGuest
+      ? `SELECT class_level AS level
+         FROM mednexus_guest_users WHERE uid = $1 AND expires_at > NOW()`
+      : `SELECT COALESCE(NULLIF(class_level, ''), level) AS level
+         FROM mednexus_registered_users WHERE uid = $1 AND status = 'approved'`,
     [auth.uid],
   )
   const level = rows[0]?.level
