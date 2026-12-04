@@ -141,8 +141,12 @@ export async function POST(req: NextRequest) {
         await client.query("BEGIN")
         await client.query("INSERT INTO mednexus_users (uid, name) VALUES ($1, $2) ON CONFLICT (uid) DO UPDATE SET name = EXCLUDED.name", [uid, body.name ?? "Clinician"])
         await client.query("INSERT INTO mednexus_progress (uid) VALUES ($1) ON CONFLICT (uid) DO NOTHING", [uid])
-        const previous = await client.query("SELECT data, version FROM mednexus_progress WHERE uid = $1 FOR UPDATE", [uid])
-        const acknowledged: string[] = previous.rows[0]?.data?._syncMutationIds ?? []
+        const previous = await client.query<{ version: number; mutation_ids: string[] | null }>(
+          `SELECT version, data->'_syncMutationIds' AS mutation_ids
+             FROM mednexus_progress WHERE uid = $1 FOR UPDATE`,
+          [uid],
+        )
+        const acknowledged = previous.rows[0]?.mutation_ids ?? []
         if (mutationId && acknowledged.includes(mutationId)) {
           await client.query("ROLLBACK")
           return jsonWithSize({ success: true, version: Number(previous.rows[0].version) }, "POST")
@@ -153,7 +157,8 @@ export async function POST(req: NextRequest) {
              'totalAnswered', COALESCE((data->>'totalAnswered')::int, 0) + $4::int,
              'totalCorrect', COALESCE((data->>'totalCorrect')::int, 0) + $5::int),
              version = version + 1, updated_at = NOW()
-           WHERE uid = $1 AND version = $2 RETURNING version, data`,
+           WHERE uid = $1 AND version = $2
+           RETURNING version, data->'history' AS history, data->'streak' AS streak`,
           [uid, baseVersion, JSON.stringify(durablePatch), answeredDelta, correctDelta],
         )
         if (!updated.rows.length) {
@@ -174,8 +179,9 @@ export async function POST(req: NextRequest) {
           [uid, body.deleteHistory.mode, body.deleteHistory.questionIds],
         )
         await client.query("COMMIT")
-        await triggerProgressionNotifications(uid, updated.rows[0].data, pool)
-        return jsonWithSize({ success: true, version: Number(updated.rows[0].version) }, "POST")
+        const saved = updated.rows[0]
+        await triggerProgressionNotifications(uid, { history: saved.history, streak: saved.streak }, pool)
+        return jsonWithSize({ success: true, version: Number(saved.version) }, "POST")
       } catch (error) { await client.query("ROLLBACK"); throw error } finally { client.release() }
     }
 
