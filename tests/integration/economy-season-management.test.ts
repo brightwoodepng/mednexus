@@ -16,19 +16,17 @@ describe("economy season management", () => {
     expect(settingsApi).toContain("SYSTEM_SETTINGS_SCHEMA_NOT_READY");
     expect(settingsUi).toContain("Retry");
   });
-  it("plans and activates seasons only through protected confirmed actions", () => {
-    expect(api).toContain('action==="create"');
-    expect(api).toContain('action!=="activate"');
+  it("replaces season resets with protected ranking payouts", () => {
     expect(api).toContain('admin.role!=="SUPER_ADMIN"');
-    expect(api).toContain("confirmationFor(target.name)");
     expect(api).toContain("pg_advisory_xact_lock");
-    expect(api).toContain(
-      "A planned season already uses this name or economy version.",
-    );
+    expect(api).toContain("body.fingerprint !== preview.fingerprint");
+    expect(api).toContain("preview.alreadyFinalized");
+    expect(api).not.toContain("activation_migration_id");
+    expect(ui).not.toContain("Plan season");
   });
   it("manages versioned reward rules and audited NP gifts by learner index number", () => {
     for (const action of [
-      'action==="update_rules"',
+      "update_reward_rules",
       'action==="gift_np"',
       'action==="validate_gifts"',
       'action==="activate_config"',
@@ -41,14 +39,14 @@ describe("economy season management", () => {
     expect(api).not.toContain("applyXPCredits");
     expect(api).not.toContain("ensureNotificationSchema");
     for (const label of [
-      "Finalize month",
+      "Finalize payouts",
       "NP & XP Rules",
       "Gift NP",
       "Reports",
       "Search by learner name or index number",
       "Select learners",
       "NP amount per learner",
-      "lifetime XP carry forward",
+      "Earning presets",
     ])
       expect(ui).toContain(label);
     expect(api).toContain("learners:learners.rows");
@@ -62,21 +60,8 @@ describe("economy season management", () => {
     expect(api).not.toMatch(/\bNT\b/);
     expect(ui).not.toContain("Audited learner correction");
   });
-  it("archives the prior season and verifies every opening balance", () => {
-    for (const text of [
-      "mednexus_economy_season_archives",
-      "status='closed'",
-      "status='active'",
-      "mednexus_economy_cutovers",
-      "Opening balance verification failed",
-      "auditAdmin",
-    ])
-      expect(api).toContain(text);
+  it("keeps the active wallet ledger and point totals", () => {
     expect(economy).toContain("season.openingGrant");
-    expect(ui).toContain("NP, purchases, cosmetics, and lifetime XP carry forward");
-    expect(api).not.toContain("awardSeasonWinners");
-    expect(api).toContain("WITH grants AS");
-    expect(api).toContain("BigInt(affectedUsers)");
     expect(ui).toContain('label="NP supply"');
     expect(ui).toContain('label="NP awarded"');
   });

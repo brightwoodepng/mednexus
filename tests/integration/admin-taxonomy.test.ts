@@ -5,7 +5,10 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(), query: vi.fn(), release: vi.fn(), poolQuery: vi.fn(), connect: vi.fn(), audit: vi.fn(),
 }))
 vi.mock("@/lib/admin-access", () => ({ requireAdminRequest: mocks.auth, adminAccessDenied: () => new Response("Forbidden", { status: 403 }) }))
-vi.mock("@/lib/db", () => ({ default: { query: mocks.poolQuery, connect: mocks.connect }, ensureSchema: vi.fn() }))
+vi.mock("@/lib/runtime-db", () => ({
+  runtimePool: async () => ({ connect: mocks.connect }),
+  withReadRetry: (read: (pool: { query: typeof mocks.poolQuery }) => unknown) => read({ query: mocks.poolQuery }),
+}))
 vi.mock("@/lib/platform-settings", () => ({ auditAdmin: mocks.audit }))
 vi.mock("@/lib/api-efficiency", () => ({ measuredJson: ({ payload }: { payload: unknown }, init: ResponseInit) => Response.json(payload, init) }))
 import { GET, PATCH } from "@/app/api/admin/taxonomy/route"

@@ -34,7 +34,7 @@ const groups: Array<{ label?: string; items: NavigationItem[] }> = [
     { href: "/admin/notifications", label: "Notifications", icon: MessageSquareText, capability: "broadcasts" },
   ] },
   { label: "Platform", items: [
-    { href: "/admin/economy-seasons", label: "Economy Seasons", icon: Coins, capability: "system" },
+    { href: "/admin/economy-seasons", label: "Economy", icon: Coins, capability: "system" },
     { href: "/admin/settings", label: "System Settings", icon: Settings, capability: "system" },
     { href: "/admin/system/question-bank", label: "Question Bank Source", icon: Database, capability: "system" },
   ] },
