@@ -81,12 +81,12 @@ async function getQuestions(pool: Pool): Promise<QuestionSummary[]> {
  * never affected.
  *
  * @param uid      The user's UID (guests are skipped automatically)
- * @param progress The full UserProgress object from the sync body
+ * @param progress The saved history and streak used to evaluate notifications
  * @param pool     A pg Pool (already validated by the caller)
  */
 export async function triggerProgressionNotifications(
   uid: string,
-  progress: UserProgress,
+  progress: { history?: UserProgress["history"] | null; streak?: UserProgress["streak"] | null },
   pool: Pool,
 ): Promise<void> {
   // Only registered users — guest UIDs are ephemeral and have no inbox
@@ -169,7 +169,7 @@ export async function triggerProgressionNotifications(
     }
 
     // ── 4. Streak Milestones ───────────────────────────────────────────────
-    const currentStreak = (progress as { streak?: number }).streak ?? 0
+    const currentStreak = progress.streak ?? 0
     for (const milestone of STREAK_MILESTONES) {
       if (currentStreak >= milestone) {
         toInsert.push({

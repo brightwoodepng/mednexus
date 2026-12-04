@@ -29,7 +29,7 @@ describe("durable account sync", () => {
 
   it("acknowledges retries without incrementing statistics again", async () => {
     query.mockImplementation(async (sql: string) => {
-      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 8, data: { _syncMutationIds: ["mutation-1"] } }] }
+      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 8, mutation_ids: ["mutation-1"] }] }
       return { rows: [] }
     })
     const { POST } = await import("@/app/api/sync/route")
@@ -40,15 +40,22 @@ describe("durable account sync", () => {
 
   it("stores an acknowledgement in the same transaction as a new result", async () => {
     query.mockImplementation(async (sql: string) => {
-      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 7, data: {} }] }
-      if (sql.includes("UPDATE mednexus_progress SET")) return { rows: [{ version: 8, data: {} }] }
+      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 7, mutation_ids: ["earlier-mutation"] }] }
+      if (sql.includes("UPDATE mednexus_progress SET")) return { rows: [{ version: 8, history: [{ questionId: "question-1", isCorrect: true }], streak: 3 }] }
       return { rows: [] }
     })
     const { POST } = await import("@/app/api/sync/route")
     const response = await POST(new NextRequest("http://test/api/sync", { method: "POST", body: JSON.stringify({ baseVersion: 7, mutationId: "mutation-2", increments: { totalAnswered: 1 } }) }))
     expect(response.status).toBe(200)
     const update = query.mock.calls.find(([sql]) => String(sql).includes("UPDATE mednexus_progress SET"))!
-    expect(JSON.parse(update[1][2])._syncMutationIds).toEqual(["mutation-2"])
+    expect(JSON.parse(update[1][2])._syncMutationIds).toEqual(["earlier-mutation", "mutation-2"])
+    expect(query.mock.calls.find(([sql]) => String(sql).includes("FOR UPDATE"))?.[0])
+      .toContain("SELECT version, data->'_syncMutationIds' AS mutation_ids")
+    expect(update[0]).toContain("RETURNING version, data->'history' AS history, data->'streak' AS streak")
+    expect(notify).toHaveBeenCalledWith("learner-1", {
+      history: [{ questionId: "question-1", isCorrect: true }],
+      streak: 3,
+    }, expect.anything())
   })
 
   it("rejects saved attempts belonging to a different account", async () => {
