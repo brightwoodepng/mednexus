@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { auditAdmin } from "@/lib/platform-settings"
+import { runtimePool, withReadRetry } from "@/lib/runtime-db"
 import { measuredJson } from "@/lib/api-efficiency"
 
 export async function GET(req: NextRequest) {
   const queryStartedAt = performance.now()
   if (!await requireAdminRequest(req, "manage_mcq_content")) return adminAccessDenied(req)
   try {
-    const { default: pool, ensureSchema } = await import("@/lib/db")
-    await ensureSchema()
-    const result = await pool.query<{ module_name: string; discipline: string; question_count: number }>(
+    const result = await withReadRetry(pool => pool.query<{ module_name: string; discipline: string; question_count: number }>(
       `SELECT
          COALESCE(NULLIF(BTRIM(question.value->>'module'), ''), NULLIF(BTRIM(question.value->>'subject'), ''), 'Unassigned') AS module_name,
          COALESCE(NULLIF(BTRIM(question.value->>'subject'), ''), 'Unassigned') AS discipline,
@@ -19,7 +18,7 @@ export async function GET(req: NextRequest) {
        WHERE source.id=1
        GROUP BY 1,2
        ORDER BY 1,2`,
-    )
+    ))
     const grouped = new Map<string, Array<{ name: string; questionCount: number }>>()
     for (const row of result.rows) {
       const disciplines = grouped.get(row.module_name) ?? []
@@ -74,9 +73,7 @@ export async function PATCH(req: NextRequest) {
     || (action === "move_discipline" && body.destinationModule === body.module && (!body.destinationDiscipline || body.destinationDiscipline === body.discipline))) {
     return NextResponse.json({ error: "Choose a different name or destination." }, { status: 400 })
   }
-  const { default: pool, ensureSchema } = await import("@/lib/db")
-  await ensureSchema()
-  const client = await pool.connect()
+  const client = await (await runtimePool()).connect()
   try {
     await client.query("BEGIN")
     await client.query("SELECT updated_at FROM mednexus_questions WHERE id=1 FOR UPDATE")

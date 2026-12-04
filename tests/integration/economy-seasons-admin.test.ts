@@ -17,7 +17,7 @@ describe("Economy Seasons admin reliability", () => {
     const route = await readFile(routePath, "utf8")
     expect(route).not.toContain('DELETE FROM mednexus_daily_activity WHERE season_id=$1')
     expect(route).not.toContain('DELETE FROM mednexus_game_personal_bests WHERE season_id=$1')
-    expect(route).toContain("Keep the closed season's")
+    expect(route).not.toContain("UPDATE mednexus_economy_seasons SET status=")
   })
 
   it("distinguishes connection failures from missing season schema", async () => {

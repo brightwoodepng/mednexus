@@ -29,6 +29,8 @@ export async function migrate() {
   await ensureSchema()
   const academicLevels = await readFile(new URL("../migrations/2026-12-01-academic-levels.sql", import.meta.url), "utf8")
   await pool.query(academicLevels)
+  const rankingRewards = await readFile(new URL("../migrations/2026-12-04-economy-ranking-rewards.sql", import.meta.url), "utf8")
+  await pool.query(rankingRewards)
   console.log("Database migrations applied.")
 }
 
