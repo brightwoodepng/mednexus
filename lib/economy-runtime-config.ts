@@ -17,14 +17,14 @@ function clone<T>(value: T): T {
 }
 
 export function defaultEconomyConfigSnapshot(): EconomyConfigSnapshot {
-  return { version: `${ECONOMY_CONFIG.economyVersion}/${XP_CONFIG.version}`, npConfig: clone(ECONOMY_CONFIG), xpConfig: clone(XP_CONFIG) }
+  return { version: `${ECONOMY_CONFIG.economyVersion}/${XP_CONFIG.version}`, npConfig: { reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...clone(ECONOMY_CONFIG) }, xpConfig: clone(XP_CONFIG) }
 }
 
 export async function getActiveEconomyConfig(db: Queryable): Promise<EconomyConfigSnapshot> {
   try {
     const result = await db.query(`SELECT version,np_config,xp_config FROM mednexus_economy_config_revisions WHERE is_active=TRUE LIMIT 1`)
     const row = result.rows[0]
-    if (row) return { version: String(row.version), npConfig: row.np_config as RuntimeEconomyConfig, xpConfig: row.xp_config as RuntimeXPConfig }
+    if (row) return { version: String(row.version), npConfig: { reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...row.np_config }, xpConfig: { reviewCompletionXP: 0, ...row.xp_config } }
   } catch (error) {
     // Deployments remain readable during the migration rollout. The admin
     // workspace itself reports the missing schema and cannot mutate it.

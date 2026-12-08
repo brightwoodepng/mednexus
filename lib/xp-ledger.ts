@@ -30,30 +30,14 @@ export async function applyXPCredits(client: PoolClient, userId: string, credits
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:xp:${userId}:${economyDate}`])
   const previousLifetimeResult = await client.query<{ total: string }>("SELECT COALESCE(SUM(amount),0)::text total FROM mednexus_xp_transactions WHERE user_id=$1", [userId])
   const previousLifetimeXP = Number(previousLifetimeResult.rows[0]?.total ?? 0)
-  const daily = await client.query<{ total: string }>(
-    `SELECT COALESCE(SUM(amount),0)::text total FROM mednexus_xp_transactions
-     WHERE user_id=$1 AND competitive=TRUE AND created_at >= $2::date AND created_at < $2::date + INTERVAL '1 day'`,
-    [userId, economyDate],
-  )
-  const dailyIncorrect = await client.query<{ total: string }>(
-    `SELECT COALESCE(SUM(amount),0)::text total FROM mednexus_xp_transactions
-     WHERE user_id=$1 AND metadata->>'category'='incorrect_attempt'
-       AND created_at >= $2::date AND created_at < $2::date + INTERVAL '1 day'`,
-    [userId, economyDate],
-  )
-  let competitiveToday = Number(daily.rows[0]?.total ?? 0)
-  let incorrectToday = Number(dailyIncorrect.rows[0]?.total ?? 0)
   let credited = 0
-  let suppressed = 0
+  const suppressed = 0
   const breakdown: { label: string; amount: number }[] = []
   for (const credit of credits) {
     const requested = Math.max(0, Math.floor(credit.amount))
     if (!requested) continue
     const competitive = credit.competitive !== false
-    const remaining = Math.max(0, xpConfig.dailyCompetitiveCap - competitiveToday)
-    const isIncorrectAttempt = credit.metadata?.category === "incorrect_attempt"
-    const incorrectRemaining = isIncorrectAttempt ? Math.max(0, xpConfig.dailyIncorrectCap - incorrectToday) : requested
-    const amount = competitive ? Math.min(requested, remaining, incorrectRemaining) : Math.min(requested, incorrectRemaining)
+    const amount = requested
     const result = await client.query(
       `INSERT INTO mednexus_xp_transactions(id,user_id,season_id,source,source_id,amount,competitive,metadata,config_version)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
@@ -63,9 +47,6 @@ export async function applyXPCredits(client: PoolClient, userId: string, credits
     )
     if (!result.rowCount) continue
     credited += amount
-    suppressed += requested - amount
-    if (competitive) competitiveToday += amount
-    if (isIncorrectAttempt) incorrectToday += amount
     breakdown.push({ label: String(credit.metadata?.label ?? credit.source), amount })
   }
   const lifetime = await client.query<{ total: string }>("SELECT COALESCE(SUM(amount),0)::text total FROM mednexus_xp_transactions WHERE user_id=$1", [userId])
@@ -91,9 +72,7 @@ export function accuracyXP(accuracy: number, rewards: { accuracy70: number; accu
   return accuracy >= 95 ? rewards.accuracy95 : accuracy >= 85 ? rewards.accuracy85 : accuracy >= 70 ? rewards.accuracy70 : 0
 }
 
-export function repeatMultiplier(previousCorrectCount: number) {
-  return XP_CONFIG.repeatMultipliers[previousCorrectCount] ?? 0
-}
+
 
 export function sessionXPCredits(input: {
   userId: string

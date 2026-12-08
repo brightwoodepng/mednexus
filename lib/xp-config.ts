@@ -1,5 +1,6 @@
 export const XP_CONFIG = {
   version: "1.0.0",
+  reviewCompletionXP: 0,
   dailyCompetitiveCap: 1_500,
   dailyIncorrectCap: 20,
   repeatMultipliers: [1, 0.5] as const,

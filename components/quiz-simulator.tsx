@@ -262,7 +262,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     const result: BlockResult = computeResult(questions, answers, timeTakenMs)
     const now = Date.now()
     const history: HistoryEntry[] = questions.map((q) => ({
-      id: `${q.id}-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      id: mode === "trial" ? `quiz-${session.startedAt}-${q.id}` : `${q.id}-${now}-${Math.random().toString(36).slice(2, 7)}`,
       questionId: q.id,
       module: q.module,
       subject: q.subject,
@@ -273,7 +273,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       isCorrect: isAnswerCorrect(answers[q.id] ?? null, q.correctAnswer ?? null),
       timestamp: now,
     }))
-    recordHistory(unrecordedQuizHistory(sessionRef.current, history))
+    recordHistory(unrecordedQuizHistory({ ...sessionRef.current, recordedQuestionIds: session.recordedQuestionIds }, history))
 
     let earnedNP: number | undefined
     let earnedXP: number | undefined
@@ -315,7 +315,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     }
 
     onComplete(result, history, earnedNP, earnedXP, payoutError)
-  }, [questions, answers, mode, recordHistory, onComplete, submitGameResult, user])
+  }, [questions, answers, mode, recordHistory, onComplete, submitGameResult, user, session.recordedQuestionIds, session.startedAt])
 
   // Exam timer
   useEffect(() => {
@@ -452,11 +452,11 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     return isSataQ ? sataLocked.has(q.id) : answers[q.id] != null
   }).length
 
-  const answerReward = gameTrial && rewardQuestion && rewardBudget?.date === new Date().toISOString().slice(0, 10)
+  const answerReward = gameTrial && rewardQuestion && rewardBudget
     ? previewTrialAnswerRewards(rewardBudget, questions.flatMap(question => {
         const answer = answers[question.id]
         return answer == null || question.correctAnswer == null ? [] : [{
-          id: question.id, discipline: question.subject, correct: isAnswerCorrect(answer, question.correctAnswer),
+          id: question.id, correct: isAnswerCorrect(answer, question.correctAnswer),
         }]
       }), rewardQuestion)
     : undefined

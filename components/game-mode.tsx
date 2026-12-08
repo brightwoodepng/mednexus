@@ -17,7 +17,6 @@ import { useEconomy } from "@/contexts/economy-context"
 import { useApp } from "@/contexts/app-context"
 import { WalletBadge, DailyBountiesPanel, PayoutResult } from "@/components/economy-panel"
 import { buildGameQuestionPool, createQuestionContentFingerprint, deduplicateGameQuestions } from "@/lib/game-question-pool"
-import { ECONOMY_CONFIG } from "@/lib/economy-config"
 import { getPersonalBestUpdate } from "@/lib/game-personal-best"
 import { getMultiplayerRewardRules } from "@/lib/multiplayer-reward-presentation"
 import { clearSoloGameSession, loadSoloGameSession, saveSoloGameSession, type HydratedSoloGameSession, type SoloGameMode } from "@/lib/solo-game-session"
@@ -198,12 +197,6 @@ function countForCatalog(catalog: QuestionCatalogModule[], filter: GameFilter): 
   if (!module) return 0
   if (filter.discipline === null) return module.count
   return module.disciplines.find(item => item.name === filter.discipline)?.count ?? 0
-}
-
-function minimumQuestionsForRewardedGame(mode: ModeConfig["id"]): number {
-  return mode === "sudden"
-    ? ECONOMY_CONFIG.gameRewards.solo.suddenDeathMinimumAnswers
-    : ECONOMY_CONFIG.gameRewards.solo.minimumAnswers
 }
 
 function useSoloScoring(mode: SoloGameMode, resumedSessionId?: string) {
@@ -758,8 +751,7 @@ function ModeMenu({ mode, hs, catalog, filter, onFilterChange, onStart, onBack }
   onStart: (qty: number) => Promise<void>; onBack: () => void
 }) {
   const count = countForCatalog(catalog, filter)
-  const minimumQuestions = minimumQuestionsForRewardedGame(mode.id)
-  const tooFew = count < minimumQuestions
+  const tooFew = count === 0
 
   const [quantity, setQuantity] = useState(0)
   const [scopeReady, setScopeReady] = useState(false)
@@ -802,7 +794,7 @@ function ModeMenu({ mode, hs, catalog, filter, onFilterChange, onStart, onBack }
         {tooFew && (
           <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:border-amber-800/40 dark:bg-amber-950/30 dark:text-amber-400">
             <p className="font-semibold">
-              Only {count} eligible question{count !== 1 ? "s" : ""} available. A rewarded {mode.name} game needs at least {minimumQuestions}.
+              There are no compatible questions in this selection.
             </p>
             {filter.module !== null && (
               <p className="mt-2 text-center">Or choose another discipline above.</p>

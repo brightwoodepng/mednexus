@@ -38,6 +38,10 @@ export type StoreCatalogEntry = {
 
 export type EconomyConfig = {
   economyVersion: string
+  reviewCompletionNP?: number
+  trialIncorrectNP?: number
+  examCorrectNP?: number
+  examIncorrectNP?: number
   /** Version of the item/price catalog, recorded on purchases for auditability. */
   catalogVersion: string
   /** IANA timezone used for every daily and weekly economy boundary. */

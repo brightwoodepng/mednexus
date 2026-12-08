@@ -10,7 +10,7 @@ export interface NPCredit {
   metadata?: Record<string, unknown>
   /** Rank-up rewards increase lifetime earnings, but must not recursively earn another rank. */
   countsTowardClinicalRank?: boolean
-  /** Repeatable MCQ rewards share the global daily ceiling. Exceptional grants must opt out. */
+  /** Labels repeatable MCQ credits for historical reporting. */
   ceilingPolicy?: "repeatable_mcq" | "exempt"
 }
 
@@ -22,7 +22,7 @@ export interface NPCreditResult {
   rankBonus: number
   rankBreakdown: { label: string; amount: number }[]
   suppressed: number
-  dailyCeiling: number
+  dailyCeiling: number | null
   dailyRepeatableCredited: number
 }
 
@@ -50,37 +50,19 @@ export async function applyNPCredits(
   credits: NPCredit[],
 ): Promise<NPCreditResult> {
   const runtime = await getActiveEconomyConfig(client)
-  const economyConfig = runtime.npConfig
   const inserted: NPCredit[] = []
   // Credits are an authenticated/controlled operation, so this is the safe
   // fallback for approved accounts missed by a cutover or approval hook.
   const { season } = await provisionActiveSeasonWallet(client, userId, "wallet-credit-fallback-v1")
   const economyDate = TODAY_DATE()
-  // Serialize all credits for this user/date, including calls made more than once
-  // in a payout transaction. Rank bonuses are deliberately exempt: they are rare,
-  // one-time progression awards rather than repeatable MCQ earnings.
-  const hasRepeatableCredit = credits.some(isRepeatable)
   let dailyRepeatableCredited = 0
-  if (hasRepeatableCredit) {
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:repeatable-np:${userId}:${economyDate}`])
-    const daily = await client.query(
-      `SELECT COALESCE(SUM(amount), 0)::int AS total
-         FROM mednexus_np_transactions
-        WHERE user_id = $1 AND season_id = $3 AND metadata->>'ceilingPolicy' = 'repeatable_mcq'
-          AND created_at >= $2::date AND created_at < $2::date + INTERVAL '1 day'`,
-      [userId, economyDate, season.id],
-    )
-    dailyRepeatableCredited = Number(daily.rows[0]?.total ?? 0)
-  }
-  let suppressed = 0
+  const suppressed = 0
 
   for (const credit of credits) {
     const requestedAmount = Math.max(0, Math.floor(credit.amount))
     if (!requestedAmount) continue
     const repeatable = isRepeatable(credit)
-    const remaining = Math.max(0, economyConfig.repeatableDailyCeiling - dailyRepeatableCredited)
-    const amount = repeatable ? Math.min(requestedAmount, remaining) : requestedAmount
-    const suppressedAmount = requestedAmount - amount
+    const amount = requestedAmount
     const result = await client.query(
       `INSERT INTO mednexus_np_transactions
          (id, user_id, season_id, source, source_id, amount, metadata, config_version)
@@ -101,8 +83,7 @@ export async function applyNPCredits(
           economyDate,
           ceilingPolicy: repeatable ? "repeatable_mcq" : "exempt",
           requestedAmount,
-          suppressedAmount,
-          dailyCeiling: repeatable ? economyConfig.repeatableDailyCeiling : undefined,
+          suppressedAmount: 0,
         }),
         runtime.version,
       ],
@@ -110,8 +91,7 @@ export async function applyNPCredits(
     if (result.rowCount) {
       inserted.push({ ...credit, amount })
       if (repeatable) dailyRepeatableCredited += amount
-      suppressed += suppressedAmount
-    }
+      }
   }
 
   const balanceCredit = inserted.reduce((sum, credit) => sum + credit.amount, 0)
@@ -149,7 +129,7 @@ export async function applyNPCredits(
     rankBonus,
     rankBreakdown,
     suppressed,
-    dailyCeiling: economyConfig.repeatableDailyCeiling,
+    dailyCeiling: null,
     dailyRepeatableCredited,
   }
 }
@@ -198,32 +178,4 @@ export async function completionBonusAvailable(
     [userId, seasonId],
   )
   return Number(result.rows[0]?.count ?? 0) === 0
-}
-
-export async function dailyRewardRemaining(
-  client: PoolClient,
-  userId: string,
-  family: "solo" | "multiplayer" | "group_study",
-  seasonId: string,
-) {
-  const runtime = await getActiveEconomyConfig(client)
-  const sources = family === "solo"
-    ? ["question_reward", "game_completion", "game_achievement"]
-    : family === "group_study"
-      ? ["group_study_question", "group_study_completion", "group_study_accuracy"]
-      : ["game_completion", "multiplayer_question", "multiplayer_reward", "first_multiplayer_win"]
-  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:${family}-cap:${userId}:${TODAY_DATE()}`])
-  const result = await client.query(
-    `SELECT COALESCE(SUM(amount), 0)::int AS total FROM mednexus_np_transactions
-     WHERE user_id = $1 AND season_id = $5 AND source = ANY($2::text[])
-       AND CASE WHEN source = 'game_completion'
-         THEN COALESCE((metadata->>'multiplayer')::boolean, FALSE) = $4
-         ELSE TRUE END
-       AND created_at >= $3::date AND created_at < $3::date + INTERVAL '1 day'`,
-    [userId, sources, TODAY_DATE(), family === "multiplayer", seasonId],
-  )
-  const cap = family === "solo" ? runtime.npConfig.gameRewards.solo.dailyCap
-    : family === "group_study" ? runtime.npConfig.gameRewards.groupStudy.dailyCap
-    : runtime.npConfig.gameRewards.multiplayer.dailyCap
-  return Math.max(0, cap - Number(result.rows[0]?.total ?? 0))
 }

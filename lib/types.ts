@@ -411,6 +411,7 @@ export interface SrsEntry {
 
 /** Aggregated user progress / global stats. */
 export interface UserProgress {
+  trialStats?: { answered: number; correct: number }
   savedReviewSession?: import("@/lib/review-session").ReviewSession | null
   savedQuizSession?: import("@/lib/quiz-session").QuizSession | null
   totalAnswered: number

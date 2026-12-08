@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { XP_CONFIG } from "@/lib/xp-config"
-import { accuracyXP, repeatMultiplier, sessionXPCredits } from "@/lib/xp-ledger"
+import { accuracyXP, sessionXPCredits } from "@/lib/xp-ledger"
 
 describe("XP economy", () => {
-  it("uses full, half, then zero rewards for repeated correct answers", () => {
-    expect([0, 1, 2].map(repeatMultiplier)).toEqual([1, 0.5, 0])
+  it("awards the configured amount for repeated correct answers", () => {
+    const awards = sessionXPCredits({
+      userId: "u", seasonId: "s", sessionId: "session", mode: "trial",
+      attempts: Array.from({ length: 3 }, () => ({ isCorrect: true })),
+      meaningfulCompletion: true, accuracy: 100,
+    })
+    expect(awards.find(award => award.sourceId === "session:correct")?.amount).toBe(3 * XP_CONFIG.trial.correct)
   })
 
   it("keeps Trial rewards independent of visual gamification", () => {

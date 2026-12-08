@@ -20,15 +20,14 @@ export function getMultiplayerRewardPresentation() {
     .join(" · ")
 
   return {
-    correctAnswer: `Correct answer: +${formatNexusPoints(rewards.correctAnswer)} (new questions)`,
+    correctAnswer: `Correct answer: +${formatNexusPoints(rewards.correctAnswer)}`,
     participation: `Participation reward: ${formatNexusPoints(rewards.participation)}`,
     placeBonuses: `Place bonuses: ${placeBonuses}`,
     firstDailyWin: `First daily win: +${formatNexusPoints(rewards.firstDailyWin)}`,
-    dailyCap: `Daily multiplayer cap: ${formatNexusPoints(rewards.dailyCap)}`,
   } as const
 }
 
 export function getMultiplayerRewardRules(): string[] {
   const rewards = getMultiplayerRewardPresentation()
-  return [rewards.correctAnswer, rewards.participation, rewards.placeBonuses, rewards.firstDailyWin, rewards.dailyCap]
+  return [rewards.correctAnswer, rewards.participation, rewards.placeBonuses, rewards.firstDailyWin]
 }

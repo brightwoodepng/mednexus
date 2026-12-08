@@ -19,7 +19,7 @@ import {
   type GroupStudyPhase,
   type GroupStudyQuestionSnapshot,
 } from "@/lib/group-study"
-import { applyNPCredits, dailyRewardRemaining, recordDailyActivity } from "@/lib/np-ledger"
+import { applyNPCredits, recordDailyActivity } from "@/lib/np-ledger"
 import { requireAuthenticatedUser } from "@/lib/request-auth"
 import { applyXPCredits, type XPCredit } from "@/lib/xp-ledger"
 import { getActiveEconomyConfig } from "@/lib/economy-runtime-config"
@@ -318,26 +318,10 @@ async function rewardAnswer(client: PoolClient, room: RoomRow, question: RoomQue
   const runtime=await getActiveEconomyConfig(client),economyConfig=runtime.npConfig,xpConfig=runtime.xpConfig
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:activity-integrity:${userId}`])
   let earned = 0
-  let xpMultiplier = 1
   if (correct) {
-    const progress = await client.query<{ correct_count: number }>(
-      `SELECT correct_count FROM mednexus_user_question_progress
-       WHERE season_id=$1 AND user_id=$2 AND question_id=$3 AND reward_scope='group_study' FOR UPDATE`, [season.id, userId, question.question_id],
-    )
-    const count = Number(progress.rows[0]?.correct_count ?? 0)
-    const multiplier = economyConfig.antiFarming.repeatRewardMultipliers[count] ?? 0
-    xpMultiplier = multiplier
-    const fatigue = await client.query<{ total: string }>(
-      `SELECT COALESCE(SUM(np_earned),0)::text total FROM mednexus_discipline_np_log
-       WHERE season_id=$1 AND user_id=$2 AND discipline=$3
-         AND earned_date::date >= CURRENT_DATE-($4::int-1)`,
-      [season.id, userId, question.question_snapshot.subject, economyConfig.antiFarming.disciplineWindowDays],
-    )
-    const fatigued = Number(fatigue.rows[0]?.total ?? 0) >= economyConfig.antiFarming.disciplineNPWindowLimit
-    const requested = fatigued ? 0 : Math.floor(economyConfig.gameRewards.groupStudy.correctAnswer * multiplier)
-    const remaining = await dailyRewardRemaining(client, userId, "group_study", season.id)
+    const requested = economyConfig.gameRewards.groupStudy.correctAnswer
     const credit = await applyNPCredits(client, userId, requested > 0 ? [{
-      source: "group_study_question", sourceId: `group-study:${room.id}:${question.id}:correct`, amount: Math.min(requested, remaining),
+      source: "group_study_question", sourceId: `group-study:${room.id}:${question.id}:correct`, amount: requested,
       metadata: { mode: "group-study", roomId: room.id, questionId: question.question_id, description: "Group Study correct answer" },
     }] : [])
     earned = credit.credited
@@ -358,7 +342,7 @@ async function rewardAnswer(client: PoolClient, room: RoomRow, question: RoomQue
   await recordDailyActivity(client, userId, 1, correct ? 1 : 0)
   const xpCredits: XPCredit[] = [{
     source: "question", sourceId: `group-study:${room.id}:${question.id}:question`,
-    amount: correct ? Math.floor(xpConfig.groupStudy.correct * xpMultiplier) : xpConfig.groupStudy.incorrect,
+    amount: correct ? xpConfig.groupStudy.correct : xpConfig.groupStudy.incorrect,
     seasonId: season.id, metadata: { mode: "group-study", roomId: room.id, questionId: question.question_id, ...(correct ? {} : { category: "incorrect_attempt" }), label: correct ? "Group Study correct answer" : "Group Study attempt" },
   }]
   const xp = await applyXPCredits(client, userId, xpCredits)
@@ -389,15 +373,12 @@ async function awardCompletion(client: PoolClient, room: RoomRow) {
   const season = await getActiveSeason(client, true)
   const runtime=await getActiveEconomyConfig(client),economyConfig=runtime.npConfig,xpConfig=runtime.xpConfig
   const members = await client.query("SELECT * FROM mednexus_group_study_memberships WHERE room_id=$1 FOR UPDATE", [room.id])
-  if (members.rows.length < economyConfig.gameRewards.groupStudy.minimumPlayers) return
   for (const member of members.rows) {
     if (member.is_guest) continue
-    if (Number(member.questions_attempted) < economyConfig.gameRewards.groupStudy.minimumAnswers) continue
+    if (Number(member.questions_attempted) <= 0) continue
     const accuracy = Number(member.questions_attempted) > 0 ? Number(member.correct_answers) * 100 / Number(member.questions_attempted) : 0
-    let remaining = await dailyRewardRemaining(client, member.user_id, "group_study", season.id)
-    const completionAmount = Math.min(economyConfig.gameRewards.groupStudy.completion, remaining)
-    remaining -= completionAmount
-    const accuracyAmount = accuracy >= 80 ? Math.min(economyConfig.gameRewards.groupStudy.accuracy80, remaining) : 0
+    const completionAmount = economyConfig.gameRewards.groupStudy.completion
+    const accuracyAmount = accuracy >= 80 ? economyConfig.gameRewards.groupStudy.accuracy80 : 0
     const credit = await applyNPCredits(client, member.user_id, [
       { source: "group_study_completion", sourceId: `group-study:${room.id}:completion`, amount: completionAmount, metadata: { mode: "group-study", roomId: room.id, description: "Group Study completion" } },
       { source: "group_study_accuracy", sourceId: `group-study:${room.id}:accuracy`, amount: accuracyAmount, metadata: { mode: "group-study", roomId: room.id, accuracy, description: "Group Study 80% accuracy" } },

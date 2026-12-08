@@ -15,7 +15,6 @@ import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
 import {
   applyNPCredits,
   completionBonusAvailable,
-  dailyRewardRemaining,
   recordDailyActivity,
   type NPCredit,
 } from "@/lib/np-ledger"
@@ -246,12 +245,9 @@ export async function POST(req: NextRequest) {
       const correctCount = sessionData.filter((question) => question.isCorrect).length
       const accuracy = total ? Math.round(correctCount * 100 / total) : 0
       const isSoloGame = SOLO_GAME_MODES.has(session.mode)
-      const minimumAnswers = session.mode === "sudden"
-        ? economyConfig.gameRewards.solo.suddenDeathMinimumAnswers
-        : economyConfig.gameRewards.solo.minimumAnswers
       const meaningfulSoloCompletion = isSoloGame
         && completionMetadataConsistent
-        && total >= minimumAnswers
+        && total > 0
         && keys.length > 0
         && sessionData.every((answer) => keyById.has(answer.questionId))
       const score = calculateServerScore(session.mode, sessionData, bestStreak, session.result_meta?.wagerHistory)
@@ -335,16 +331,6 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      let soloFamilySuppressed = 0
-      if (isSoloGame) {
-        let remaining = await dailyRewardRemaining(client, auth.uid, "solo", seasonId)
-        for (const entry of credits) {
-          const requestedAmount = entry.amount
-          entry.amount = Math.min(requestedAmount, remaining)
-          soloFamilySuppressed += requestedAmount - entry.amount
-          remaining -= entry.amount
-        }
-      }
       const credit = await applyNPCredits(client, auth.uid, credits)
       await recordDailyActivity(client, auth.uid, total, correctCount)
       const bountyUpdates: Array<{
@@ -392,21 +378,9 @@ export async function POST(req: NextRequest) {
       }
       const bountyCredit = await applyNPCredits(client, auth.uid, bountyCredits)
 
-      const rewardMultipliers = sessionData.map((attempt, index) => {
-        if (!attempt.isCorrect) return 1
-        const awarded = anti.perQuestion[index]?.awardedNP ?? 0
-        if (session.mode === "trial" || session.mode === "tutor") {
-          const streakBonus = attempt.currentStreak >= 10 ? economyConfig.questionRewards.trialTutor.streakThresholds[1].bonus
-            : attempt.currentStreak >= 5 ? economyConfig.questionRewards.trialTutor.streakThresholds[0].bonus : 0
-          return awarded / (economyConfig.questionRewards.trialTutor.correct + streakBonus)
-        }
-        if (isSoloGame) return awarded / economyConfig.gameRewards.solo.correctAnswer
-        if (session.mode === "exam") return anti.perQuestion[index]?.rewardMultiplier ?? 1
-        return 1
-      })
       const xpCredits = sessionXPCredits({
         userId: auth.uid, seasonId, sessionId, mode: session.mode, attempts: sessionData,
-        rewardMultipliers, meaningfulCompletion: session.mode === "exam" ? total >= economyConfig.examRewards.minimumAnswered : meaningfulSoloCompletion,
+        meaningfulCompletion: session.mode === "exam" ? total > 0 : meaningfulSoloCompletion,
         firstDailyCompletion: canAwardFirstCompletion, accuracy, isNewHigh,
       },xpConfig)
       for (const bounty of bountyUpdates.filter(item => item.newlyComplete)) xpCredits.push({
@@ -425,9 +399,7 @@ export async function POST(req: NextRequest) {
         ...bountyCredit.rankBreakdown,
         ...xp.rankNPBreakdown,
       ]
-      if (soloFamilySuppressed > 0) breakdown.push({ label: "Daily solo-game NP cap", amount: -soloFamilySuppressed })
-      const suppressed = soloFamilySuppressed + credit.suppressed + bountyCredit.suppressed
-      if (suppressed > 0) breakdown.push({ label: "Daily repeatable NP ceiling", amount: -suppressed })
+      if (credit.suppressed > 0) breakdown.push({ label: "Daily repeatable NP ceiling", amount: -credit.suppressed })
       const [walletState, bountyState] = await Promise.all([
         client.query("SELECT balance,lifetime_earned,rank_points FROM mednexus_season_wallets WHERE user_id=$1 AND season_id=$2", [auth.uid, seasonId]),
         client.query("SELECT bounty_id,progress,claimed FROM mednexus_bounty_progress WHERE season_id=$1 AND uid=$2 AND bounty_date=$3", [seasonId, auth.uid, TODAY_DATE()]),
@@ -441,7 +413,7 @@ export async function POST(req: NextRequest) {
         xpBreakdown: xp.breakdown,
         newBalance: bountyCredit.credited > 0 ? bountyCredit.newBalance : credit.newBalance,
         breakdown,
-        suppressed,
+        suppressed: 0,
         dailyCeiling: credit.dailyCeiling,
         dailyRepeatableCredited: Math.max(credit.dailyRepeatableCredited, bountyCredit.dailyRepeatableCredited),
         examRewardBreakdown: anti.examRewardBreakdown,

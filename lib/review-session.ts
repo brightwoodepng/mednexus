@@ -8,6 +8,7 @@ export interface ReviewSession {
   viewedIds: string[]
   gamificationEnabled: boolean
   updatedAt: number
+  rewardId?: string
 }
 
 export function parseReviewSession(raw: string | null, userId: string): ReviewSession | null {
@@ -24,7 +25,8 @@ export function parseReviewSession(raw: string | null, userId: string): ReviewSe
         typeof s.gamificationEnabled !== "boolean" || !Number.isFinite(s.updatedAt) || s.updatedAt <= 0) return null
     return { version: 1, userId, module: s.module, discipline: s.discipline,
       questionIds: s.questionIds, currentIndex: s.currentIndex, viewedIds: s.viewedIds,
-      gamificationEnabled: s.gamificationEnabled, updatedAt: s.updatedAt }
+      gamificationEnabled: s.gamificationEnabled, updatedAt: s.updatedAt,
+      ...(typeof s.rewardId === "string" && s.rewardId.length <= 80 ? { rewardId: s.rewardId } : {}) }
   } catch { return null }
 }
 

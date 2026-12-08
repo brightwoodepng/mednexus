@@ -12,16 +12,17 @@ describe("economy earning paths", () => {
   it("does not let one idle player suppress every valid multiplayer payout", async () => {
     const scoreRoute = await readFile("app/api/game-rooms/[pin]/score/route.ts", "utf8")
 
-    expect(scoreRoute).toContain("meaningfulParticipants.length >= economyConfig.gameRewards.multiplayer.minimumPlayers")
+    expect(scoreRoute).toContain("if (playerRank <= 0 || total <= 0)")
+    expect(scoreRoute).not.toContain("priorMemberMatch")
     expect(scoreRoute).not.toContain("hasMeaningfulServerHistory")
   })
 
-  it("waits for a gamified Trial payout before exit or replay", async () => {
+  it("waits for a gamified Trial payout on explicit submission", async () => {
     const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
 
-    expect(quiz).toContain("payoutPromiseRef.current =")
-    expect(quiz).toContain("await payoutPromiseRef.current")
-    expect(quiz).toContain("waitForPendingPayout().then(onExit)")
+    expect(quiz).toContain("const data = await submitGameResult(")
+    expect(quiz).toContain("if (submissionStarted.current) return")
+    expect(quiz).toContain("onClick={onExit} disabled={submitting}")
   })
 
   it("initializes wallet and daily-login rewards for each signed-in user", async () => {
