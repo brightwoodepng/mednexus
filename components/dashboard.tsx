@@ -123,8 +123,8 @@ export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOp
   const motivation = MOTIVATIONS[new Date().getDate() % MOTIVATIONS.length]
 
   // Trial-only stats (from history entries with mode="trial")
-  const trialHistory = progress.history.filter((e) => e.mode === "trial")
-  const trialAnswered = trialHistory.filter((e) => e.selectedOption !== null).length
+  const trialHistory = progress.history.filter((e) => e.mode === "trial" && e.selectedOption != null)
+  const trialAnswered = trialHistory.length
   const trialCorrect = trialHistory.filter((e) => e.isCorrect).length
   const trialAccuracy = trialAnswered ? Math.round((trialCorrect / trialAnswered) * 100) : 0
 
@@ -243,21 +243,30 @@ export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOp
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">{statisticsMode === "trial" ? "Trial statistics" : "Exam statistics"}</p><button type="button" onClick={() => setStatisticsMode(statisticsMode === "trial" ? "exam" : "trial")} className="rounded-lg bg-muted px-3 py-2 text-xs font-semibold text-primary">{statisticsMode === "trial" ? "Exam" : "Trial"} <span aria-hidden="true">↔</span></button></div>
-      <section>
+      <section aria-labelledby="dashboard-statistics" className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="dashboard-statistics" className="text-sm font-semibold">Statistics</h2>
+          <div role="group" aria-label="Statistics mode" className="inline-flex rounded-xl bg-muted p-1">
+            {(["trial", "exam"] as const).map((mode) => (
+              <button key={mode} type="button" aria-pressed={statisticsMode === mode} onClick={() => setStatisticsMode(mode)} className="min-h-9 rounded-lg px-3 text-xs font-semibold capitalize text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
         {statisticsMode === "trial" ? (
           <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
-            <StatCard glass={isGlassEnabled} icon="📋" label="Answered" value={trialAnswered} sub="trial questions" color="bg-sky-50 text-sky-700 border-sky-200/80" />
-            <StatCard glass={isGlassEnabled} icon="🎯" label="Accuracy" value={`${trialAccuracy}%`} sub={trialAnswered ? `${trialCorrect} correct` : "no data yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
-            <StatCard glass={isGlassEnabled} icon="🚩" label="Flagged" value={progress.flaggedQuestionIds.length} sub="for review" color="bg-amber-50 text-amber-700 border-amber-200/80" />
-            <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
+            <StatCard glass={isGlassEnabled} icon="📋" label="Answered" value={trialAnswered} sub="recorded Trial answers" color="bg-sky-50 text-sky-700 border-sky-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🎯" label="Accuracy" value={trialAnswered ? `${trialAccuracy}%` : "—"} sub={trialAnswered ? `${trialCorrect} correct` : "no data yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🚩" label="Flagged" value={progress.flaggedQuestionIds.length} sub="across study modes" color="bg-amber-50 text-amber-700 border-amber-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🔥" label="Login streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
             <StatCard glass={isGlassEnabled} icon="📝" label="Exams Taken" value={examsTaken} sub="exams" color="bg-sky-50 text-sky-700 border-sky-200/80" />
             <StatCard glass={isGlassEnabled} icon="🎯" label="Avg Score" value={examsTaken ? `${avgExamScore}%` : "—"} sub={examsTaken ? `across ${examsTaken} exam${examsTaken !== 1 ? "s" : ""}` : "no exams yet"} color="bg-emerald-50 text-emerald-700 border-emerald-200/80" />
             <StatCard glass={isGlassEnabled} icon="🏆" label="Best Score" value={examsTaken ? `${bestExamScore}%` : "—"} sub={examsTaken ? "personal best" : "no exams yet"} color="bg-amber-50 text-amber-700 border-amber-200/80" />
-            <StatCard glass={isGlassEnabled} icon="🔥" label="Streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
+            <StatCard glass={isGlassEnabled} icon="🔥" label="Login streak" value={`${currentStreak}d`} sub={progress.lastStudyDate ? `last: ${fmtDate(progress.lastStudyDate)}` : "start today!"} color="bg-rose-50 text-rose-700 border-rose-200/80" />
           </div>
         )}
       </section>

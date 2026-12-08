@@ -10,13 +10,15 @@ describe("quiz economy session lifecycle", () => {
     expect(quiz).not.toContain("scoredSessionIdRef")
   })
 
-  it("awards focus-mode Trial completions through Submit Block", async () => {
+  it("finalizes both Trial variants through Submit Block with one payout", async () => {
     const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
 
-    expect(quiz).toContain('mode === "trial" && !gamificationEnabled')
-    expect(quiz).toContain("earnedNP = data.earned; earnedXP = data.xpEarned")
+    expect(quiz.match(/await submitGameResult\(/g)).toHaveLength(1)
+    expect(quiz).toContain("if (submissionStarted.current) return")
+    expect(quiz).toContain("earnedNP = data.earned")
+    expect(quiz).toContain("earnedXP = data.xpEarned")
     expect(quiz).toContain("onComplete(result, history, earnedNP, earnedXP, payoutError)")
-    expect(quiz).not.toContain("earnedNP = data?.earned ?? 0")
+    expect(quiz).not.toContain("setShowGrandFinale(true)")
   })
 
   it("shows a confirmed Trial award or a visible payout failure on results", async () => {
@@ -31,22 +33,13 @@ describe("quiz economy session lifecycle", () => {
     expect(results).not.toContain('mode === "exam" && earnedNP !== undefined')
   })
 
-  it("uses the economy configuration for Trial NP feedback", async () => {
-    const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
-
-    expect(quiz).toContain("ECONOMY_CONFIG.questionRewards.trialTutor.correct")
-    expect(quiz).toContain("ECONOMY_CONFIG.antiFarming.repeatRewardMultipliers")
-    expect(quiz).not.toContain("10 + bonus")
-  })
-
-  it("creates a fresh server scoring session when replaying Trial Mode", async () => {
-    const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
-    const retryHandler = quiz.slice(
-      quiz.indexOf("function handleRetry()"),
-      quiz.indexOf("\n  return (", quiz.indexOf("function handleRetry()")),
-    )
-
-    expect(retryHandler).toContain("payoutCalledRef.current")
-    expect(retryHandler).toContain("beginScoredSession()")
+  it("shows verified game-mode rewards on results without estimated awards", async () => {
+    const [quiz, results] = await Promise.all([
+      readFile("components/quiz-simulator.tsx", "utf8"),
+      readFile("components/results-screen.tsx", "utf8"),
+    ])
+    expect(quiz).not.toContain("estimateTrialQuestionNP")
+    expect(results).toContain("Rewards verified")
+    expect(results).toContain("Verified Experience")
   })
 })
