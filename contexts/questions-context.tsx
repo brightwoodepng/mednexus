@@ -54,7 +54,7 @@ interface QuestionsContextValue {
   /** Administrative editor/export/bulk allowlist only. */
   loadFullQuestionBank: () => Promise<Question[]>
   loadGameQuestionPool: (filter: QuestionSetFilter, quantity: number) => Promise<GameQuestionBatch>
-  loadQuestionsByIds: (questionIds: string[], gameOnly?: boolean) => Promise<Question[]>
+  loadQuestionsByIds: (questionIds: string[], gameOnly?: boolean, savedModule?: string, signal?: AbortSignal) => Promise<Question[]>
   offlinePacks: OfflinePack[]
   offlineLoading: boolean
   downloadModule: (module: string) => Promise<{ ok: boolean; error?: string }>
@@ -556,17 +556,26 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
     return { questions: loaded, total: Number(data.total ?? loaded.length) }
   }, [userId])
 
-  const loadQuestionsByIds = useCallback(async (questionIds: string[], gameOnly = false) => {
+  const loadQuestionsByIds = useCallback(async (questionIds: string[], gameOnly = false, savedModule?: string, signal?: AbortSignal) => {
+    if (!gameOnly && userId && savedModule) {
+      const pack = await loadMcqPack(userId, savedModule).catch(() => null)
+      signal?.throwIfAborted()
+      if (sessionOwner.current !== userId) throw new Error("The study session changed.")
+      const byId = new Map(pack?.questions.map(question => [question.id, question]))
+      const cached = questionIds.map(id => byId.get(id))
+      if (cached.every((question): question is Question => question !== undefined)) return cached
+    }
     const response = await fetch("/api/questions?view=recover", {
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json", ...storedAuthHeaders() },
       body: JSON.stringify({ questionIds, gameOnly }),
+      signal,
     })
     if (!response.ok) throw new Error("Saved question pool is unavailable")
     const data = await response.json() as { questions?: Question[] }
     return Array.isArray(data.questions) ? data.questions : []
-  }, [])
+  }, [userId])
 
   const saveToDb = useCallback(async (qs: Question[]) => {
     const ok = await reconcileWithDb(persistedQuestionsRef.current, qs)

@@ -484,12 +484,11 @@ export function MedNexusApp() {
   const [activeQuiz, setActiveQuiz] = useState<ActiveQuiz | null>(null)
   const activeQuizRef = useRef<ActiveQuiz | null>(null)
   activeQuizRef.current = activeQuiz
-  const [resumeCandidate, setResumeCandidate] = useState<ActiveQuiz | null>(null)
+  const [resumeCandidate, setResumeCandidate] = useState<(Omit<ActiveQuiz, "questions"> & { questions?: Question[]; cachedClassLevel?: string }) | null>(null)
   const [resumePromptOpen, setResumePromptOpen] = useState(false)
   const [savingQuiz, setSavingQuiz] = useState(false)
   const [discardQuizOpen, setDiscardQuizOpen] = useState(false)
   const [offlineBlocked, setOfflineBlocked] = useState(false)
-  const restoredForUserRef = useRef<string | null>(null)
   const [modulesInitialModule, setModulesInitialModule] = useState<string | null>(null)
   const [lastResult, setLastResult] = useState<{
     result: BlockResult
@@ -528,45 +527,52 @@ export function MedNexusApp() {
       }))
   }, [])
 
-  // Resume data fetches only the original ordered IDs; the compact catalog is
-  // loaded independently by QuestionsProvider after authentication.
   useEffect(() => {
-    if (!authReady || !user || requiresPasswordUpdate) return
+    if (!authReady || !user || requiresPasswordUpdate || activeQuiz) return
     if (user.role === "user" && user.status !== "approved") return
-    if (activeQuiz) return
     const stored = progress.savedQuizSession !== undefined ? progress.savedQuizSession : loadQuizSession(user.uid)
-    if (!stored) { setResumeCandidate(null); if (learnerScreenFromUrl() === "quiz") setQuizRestoreError("No saved attempt is available on this account."); return }
-    const restoreKey = `${user.uid}:${stored.startedAt}:${stored.updatedAt ?? 0}`
-    if (restoredForUserRef.current === restoreKey) {
-      if (screen === "quiz" && resumeCandidate) { setActiveQuiz(resumeCandidate); setResumeCandidate(null) }
+    if (!stored || stored.userId !== user.uid) {
+      setResumeCandidate(null)
+      if (screen === "quiz") setQuizRestoreError("No saved attempt is available on this account.")
       return
     }
-    let cancelled = false
-    void loadQuestionsByIds(stored.questionIds).then(loadedQuestions => {
-      const restored = restoreQuizSession(stored, loadedQuestions)
-      if (cancelled) return
-      if (!restored) { setQuizRestoreError("This saved attempt could not be restored."); return }
-      restoredForUserRef.current = restoreKey
-      saveQuizSession(stored)
-      const candidate: ActiveQuiz = {
-        questions: restored.questions,
-        moduleName: stored.moduleName,
-        discipline: stored.discipline,
-        mode: stored.mode,
-        startedAt: stored.startedAt,
-        setupModule: stored.setupModule,
-        gamificationEnabled: stored.gamificationEnabled,
-        lockAnswers: stored.lockAnswers,
-        session: stored,
+    setResumeCandidate(current => current?.session === stored || (
+      current?.session.userId === stored.userId &&
+      current.session.startedAt === stored.startedAt &&
+      current.session.updatedAt === stored.updatedAt
+    ) ? current : {
+      moduleName: stored.moduleName,
+      discipline: stored.discipline,
+      mode: stored.mode,
+      startedAt: stored.startedAt,
+      setupModule: stored.setupModule,
+      gamificationEnabled: stored.gamificationEnabled,
+      lockAnswers: stored.lockAnswers,
+      session: stored,
+    })
+  }, [authReady, requiresPasswordUpdate, user, activeQuiz, progress.savedQuizSession, screen])
+
+  useEffect(() => {
+    if (screen !== "quiz" || activeQuiz || !resumeCandidate || resumeCandidate.session.userId !== user?.uid) return
+    const { session: stored, questions: cachedQuestions } = resumeCandidate
+    const controller = new AbortController()
+    setQuizRestoreError("")
+    const restore = async () => {
+      try {
+        const loaded = (resumeCandidate.cachedClassLevel === user?.classLevel ? cachedQuestions : undefined) ?? await loadQuestionsByIds(stored.questionIds, false, stored.setupModule, controller.signal)
+        if (controller.signal.aborted) return
+        const restored = restoreQuizSession(stored, loaded)
+        if (!restored) throw new Error("Saved questions unavailable")
+        saveQuizSession(stored)
+        setActiveQuiz({ ...resumeCandidate, questions: restored.questions })
+        setResumeCandidate(null)
+      } catch {
+        if (!controller.signal.aborted) setQuizRestoreError("Could not load the saved questions. Your attempt is still saved.")
       }
-      if (learnerScreenFromUrl() === "quiz") {
-        setQuizRestoreError("")
-        setActiveQuiz(candidate)
-        setScreen("quiz")
-      } else setResumeCandidate(candidate)
-    }).catch(() => { if (!cancelled) setQuizRestoreError("Could not restore your attempt. Reconnect and refresh to try again; your progress is still saved.") })
-    return () => { cancelled = true }
-  }, [authReady, loadQuestionsByIds, requiresPasswordUpdate, user, activeQuiz, progress.savedQuizSession, screen])
+    }
+    void restore()
+    return () => controller.abort()
+  }, [screen, activeQuiz, resumeCandidate, user?.uid, user?.classLevel, loadQuestionsByIds])
 
   useEffect(() => {
     const restoreFromLocation = () => {
@@ -821,7 +827,7 @@ export function MedNexusApp() {
       saveActiveQuizSession(saved)
       await flushProgress()
       const latest = activeQuizRef.current ?? { ...activeQuiz, session: saved }
-      setResumeCandidate(latest)
+      setResumeCandidate({ ...latest, cachedClassLevel: user?.classLevel })
       activeQuizRef.current = null
       setResumePromptOpen(false)
       setDiscardQuizOpen(false)
@@ -833,8 +839,7 @@ export function MedNexusApp() {
   function resumeSavedAttempt() {
     if (!resumeCandidate) return
     setActiveStudyHub("mcq-qbank")
-    setActiveQuiz(resumeCandidate)
-    setResumeCandidate(null)
+    setQuizRestoreError("")
     setResumePromptOpen(false)
     setDiscardQuizOpen(false)
     window.history.pushState({}, "", learnerScreenUrl("quiz", "mcq-qbank"))
@@ -906,12 +911,12 @@ export function MedNexusApp() {
                   <div className="min-w-0">
                     <h2 className="break-words text-sm font-bold leading-snug sm:text-base">Continue Trial</h2>
                     <p className="mt-0.5 break-words text-sm font-semibold">{resumeCandidate.moduleName}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length} of {resumeCandidate.questions.length} questions answered</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length} of {resumeCandidate.session.questionIds.length} questions answered</p>
                   </div>
                 </div>
                 <button type="button" onClick={resumeSavedAttempt} className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90">Continue <span aria-hidden="true">→</span></button>
               </div>
-              <div className="relative mt-2 h-1 overflow-hidden rounded-full bg-primary/15" role="progressbar" aria-label="Saved attempt progress" aria-valuemin={0} aria-valuemax={resumeCandidate.questions.length} aria-valuenow={Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length}><div className="h-full rounded-full bg-primary" style={{ width: `${Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length / resumeCandidate.questions.length * 100}%` }} /></div>
+              <div className="relative mt-2 h-1 overflow-hidden rounded-full bg-primary/15" role="progressbar" aria-label="Saved attempt progress" aria-valuemin={0} aria-valuemax={resumeCandidate.session.questionIds.length} aria-valuenow={Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length}><div className="h-full rounded-full bg-primary" style={{ width: `${Object.values(resumeCandidate.session.answers).filter(answer => answer !== null).length / resumeCandidate.session.questionIds.length * 100}%` }} /></div>
             </section>
           )}
           {(safeScreen === "dashboard" || safeScreen === "theory-dashboard") && savedDashboardReview && (
