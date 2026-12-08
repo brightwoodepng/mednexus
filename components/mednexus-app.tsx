@@ -5,7 +5,7 @@ import { learnerHomeScreen, learnerScreenFromUrl, learnerScreenUrl, studyHubFrom
 import { useApp } from "@/contexts/app-context"
 import { useStudyMode } from "@/contexts/study-mode-context"
 import { useQuestions } from "@/contexts/questions-context"
-import { getQuestionsForModuleAndDiscipline, getWeakAreaQuestions } from "@/lib/modules"
+import { buildCocktail, getQuestionsForModuleAndDiscipline, getWeakAreaQuestions } from "@/lib/modules"
 import { sortByUrgency } from "@/lib/srs"
 import type { Screen } from "@/lib/view"
 import type { QuizMode, BlockResult, HistoryEntry, Question, ExamScore, TheoryStudyMode } from "@/lib/types"
@@ -58,6 +58,7 @@ interface PendingQuiz {
   moduleName: string
   discipline: string | null
   setupModule: string
+  quick?: boolean
 }
 
 interface ActiveQuiz {
@@ -504,6 +505,8 @@ export function MedNexusApp() {
     earnedNP?: number
     earnedXP?: number
     payoutError?: string
+    gamificationEnabled?: boolean
+    lockAnswers?: boolean
   } | null>(null)
 
   // Keep completed results in this tab so a refresh can render the same page.
@@ -661,8 +664,9 @@ export function MedNexusApp() {
   const safeScreen = screen
   const savedDashboardReview = user ? parseReviewSession(JSON.stringify(progress.savedReviewSession ?? null), user.uid) : null
 
-  const handleReadyForQuiz = useCallback(async (config: { module: string; discipline: string | null }) => {
+  const handleReadyForQuiz = useCallback(async (config: { module: string; discipline: string | null; quick?: boolean }) => {
     if (preparingQuizRef.current) return
+    if (config.quick && resumeCandidate) { setResumePromptOpen(true); return }
     preparingQuizRef.current = true
     setPreparingQuiz(true); setQuizSetupError("")
     try {
@@ -695,8 +699,9 @@ export function MedNexusApp() {
       displayName = config.module
     }
 
-    setSelectedStudyMode(null)
-    setPendingQuiz({ questions, moduleName: displayName, discipline: config.discipline, setupModule: config.module })
+    if (config.quick && questions.length < 5) throw new Error("Quick Practice needs at least five available questions.")
+    setSelectedStudyMode(config.quick ? "trial" : null)
+    setPendingQuiz({ questions, moduleName: displayName, discipline: config.discipline, setupModule: config.module, quick: config.quick })
     } catch (error) { setQuizSetupError(error instanceof Error ? error.message : "Unable to load questions. Please try again.") }
     finally { preparingQuizRef.current = false; setPreparingQuiz(false) }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -755,14 +760,19 @@ export function MedNexusApp() {
       handleScreenNavigation("review")
       return
     }
+    startScoredQuiz(pendingQuiz, selectedStudyMode, selectedQuestions, gamificationEnabled, lockAnswers)
+  }
+
+  function startScoredQuiz(setup: PendingQuiz, mode: QuizMode, selectedQuestions: Question[], gamificationEnabled: boolean, lockAnswers: boolean) {
+    if (!user) return
     const startedAt = Date.now()
     const session = createQuizSession({
       userId: user.uid,
       questions: selectedQuestions,
-      moduleName: pendingQuiz.moduleName,
-      discipline: pendingQuiz.discipline,
-      setupModule: pendingQuiz.setupModule,
-      mode: selectedStudyMode,
+      moduleName: setup.moduleName,
+      discipline: setup.discipline,
+      setupModule: setup.setupModule,
+      mode,
       gamificationEnabled,
       lockAnswers,
       startedAt,
@@ -775,11 +785,11 @@ export function MedNexusApp() {
     setResumeCandidate(null)
     setActiveQuiz({
       questions: selectedQuestions,
-      moduleName: pendingQuiz.moduleName,
-      discipline: pendingQuiz.discipline,
-      mode: selectedStudyMode,
+      moduleName: setup.moduleName,
+      discipline: setup.discipline,
+      mode,
       startedAt,
-      setupModule: pendingQuiz.setupModule,
+      setupModule: setup.setupModule,
       gamificationEnabled,
       lockAnswers,
       session,
@@ -787,6 +797,34 @@ export function MedNexusApp() {
     setPendingQuiz(null)
     window.history.pushState({}, "", learnerScreenUrl("quiz", "mcq-qbank"))
     setScreen("quiz")
+  }
+
+  async function shuffleNewQuestions() {
+    if (!lastResult?.lastSetup || lastResult.mode !== "trial" || preparingQuizRef.current) return
+    preparingQuizRef.current = true
+    setPreparingQuiz(true)
+    try {
+      const { module, discipline } = lastResult.lastSetup
+      const pool = module.startsWith("__weak") ? getWeakAreaQuestions(
+        progress.history.filter(entry => module.startsWith("__weak_trial__|") ? entry.mode === "trial" : module.startsWith("__weak_exam__|") ? entry.mode === "exam" : true)
+      ).filter(question => (!discipline || question.subject === discipline) &&
+        (!module.includes("|") || (question.module?.trim() || question.subject) === module.split("|")[1]))
+        : await loadQuestionSet({ module, discipline })
+      const seen = new Set(lastResult.questions.map(question => question.id))
+      const fresh = [...new Map(pool.filter(question => !seen.has(question.id)).map(question => [question.id, question])).values()]
+      const count = lastResult.questions.length
+      if (fresh.length < count) {
+        setQuizSetupError(`Only ${fresh.length} different questions are available for this ${count}-question block.`)
+        return
+      }
+      startScoredQuiz({ questions: fresh, moduleName: lastResult.moduleName, discipline, setupModule: module }, "trial",
+        buildCocktail(fresh, count), lastResult.gamificationEnabled ?? false, lastResult.lockAnswers ?? false)
+    } catch (error) {
+      setQuizSetupError(error instanceof Error ? error.message : "Could not load a new block.")
+    } finally {
+      preparingQuizRef.current = false
+      setPreparingQuiz(false)
+    }
   }
 
   function handleQuizComplete(result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string) {
@@ -815,6 +853,8 @@ export function MedNexusApp() {
       discipline: activeQuiz.discipline,
       lastSetup: { module: activeQuiz.setupModule, discipline: activeQuiz.discipline },
       mode: activeQuiz.mode,
+      gamificationEnabled: activeQuiz.gamificationEnabled,
+      lockAnswers: activeQuiz.lockAnswers,
       questions: activeQuiz.questions,
       answers,
       earnedNP,
@@ -958,7 +998,7 @@ export function MedNexusApp() {
             </section>
           )}
           {safeScreen === "dashboard" && (
-            <Dashboard onReadyForQuiz={handleReadyForQuiz} onOpenModules={(mod) => { setModulesInitialModule(mod ?? null); handleScreenNavigation("modules") }} onOpenWeakAreas={() => handleScreenNavigation("weak-areas")} onOpenLiveAssessments={() => handleScreenNavigation("live-assessments")} />
+            <Dashboard onReadyForQuiz={handleReadyForQuiz} onQuickPractice={module => void handleReadyForQuiz({ module, discipline: null, quick: true })} onOpenModules={(mod) => { setModulesInitialModule(mod ?? null); handleScreenNavigation("modules") }} onOpenWeakAreas={() => handleScreenNavigation("weak-areas")} onOpenLiveAssessments={() => handleScreenNavigation("live-assessments")} />
           )}
           {safeScreen === "theory-dashboard" && <TheoryVault key={`theory-dashboard-${theoryNavigationKey}`} initialView="Dashboard" initialDashboard={getRecentTheoryDashboard()} externalQuery={theorySearchQuery} onExternalQueryChange={setTheorySearchQuery} onQuestionViewChange={setTheoryQuestionOpen} studyMode={theoryStudyMode} onStudyModeChange={setTheoryStudyMode} />}
           {safeScreen === "theory-browse" && <TheoryVault key={`theory-browse-${theoryNavigationKey}`} initialView="Browse Questions" externalQuery={theorySearchQuery} onExternalQueryChange={setTheorySearchQuery} onQuestionViewChange={setTheoryQuestionOpen} studyMode={theoryStudyMode} onStudyModeChange={setTheoryStudyMode} />}
@@ -981,7 +1021,7 @@ export function MedNexusApp() {
           {safeScreen === "store-cosmetics" && <NexusStoreCosmeticsPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "store-vault" && <NexusStoreVaultPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "results" && !lastResult && <p role="status">The results for this attempt are unavailable on this device.</p>}
-          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
+          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onShuffle={lastResult.lastSetup && lastResult.mode === "trial" ? shuffleNewQuestions : undefined} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
     </LearnerWorkspaceShell>
       {preparingQuiz && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 backdrop-blur-sm"><p role="status" className="rounded-xl bg-card p-5 font-semibold shadow-lg">Loading questions…</p></div>}
       <Modal open={Boolean(quizSetupError)} onClose={() => setQuizSetupError("")} title="Unable to open questions"><p role="alert">{quizSetupError}</p></Modal>
@@ -997,7 +1037,8 @@ export function MedNexusApp() {
         </div>
       </Modal>
       <QuantityModal
-        key={selectedStudyMode ?? "choose-mode"}
+        key={pendingQuiz?.quick ? "quick-practice" : selectedStudyMode ?? "choose-mode"}
+        quick={pendingQuiz?.quick}
         open={pendingQuiz !== null && selectedStudyMode !== null}
         label={pendingQuiz?.discipline ?? pendingQuiz?.moduleName ?? ""}
         sublabel={pendingQuiz?.discipline ? pendingQuiz.moduleName : undefined}

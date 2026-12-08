@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { Modal } from "@/components/ui/modal"
 import { buildCocktail } from "@/lib/modules"
-import { ShuffleIcon, ArrowRightIcon, HashIcon, ZapIcon, SparklesIcon } from "@/components/icons"
+import { ShuffleIcon, ArrowRightIcon, HashIcon } from "@/components/icons"
 import type { Question, QuizMode } from "@/lib/types"
 
 interface QuantityModalProps {
@@ -11,20 +11,22 @@ interface QuantityModalProps {
   label: string
   sublabel?: string
   questions: Question[]
+  quick?: boolean
   review?: boolean
   mode?: QuizMode
   onClose: () => void
   onStart: (questions: Question[], gamificationEnabled: boolean, lockAnswers: boolean) => void
 }
 
-type Step = "setup" | "gamification"
-
+const QUICK_PRESETS = [5, 10, 20, 30, 50, 100, 150] as const
+const FOCUS_KEY = "mednexus:trial-focus"
 const PRESETS = [10, 20, 50, 75, 100, 150] as const
 type Tab = "quantity" | "range"
 
-export function QuantityModal({ open, label, sublabel, questions, mode, review = false, onClose, onStart }: QuantityModalProps) {
-  const [step, setStep] = useState<Step>("setup")
-  const [pendingQuestions, setPendingQuestions] = useState<Question[] | null>(null)
+export function QuantityModal({ open, label, sublabel, questions, mode, quick = false, review = false, onClose, onStart }: QuantityModalProps) {
+  const [focusMode, setFocusMode] = useState(() => {
+    try { return localStorage.getItem(FOCUS_KEY) === "true" } catch { return false }
+  })
   const [tab, setTab] = useState<Tab>("quantity")
   const [lockAnswers, setLockAnswers] = useState(false)
 
@@ -96,27 +98,12 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
       result = slice
     }
 
-    // Trial mode: intercept and show gamification prompt
-    if (mode === "trial" && !review) {
-      setPendingQuestions(result)
-      setStep("gamification")
-    } else {
-      reset()
-      onStart(result, false, false)
-    }
-  }
-
-  function handleGamificationChoice(enabled: boolean) {
-    if (!pendingQuestions) return
-    const qs = pendingQuestions
-    const requireLock = lockAnswers
+    const trial = mode === "trial" && !review
+    onStart(result, trial && (quick || !focusMode), trial && !quick && lockAnswers)
     reset()
-    onStart(qs, enabled, requireLock)
   }
 
   function reset() {
-    setStep("setup")
-    setPendingQuestions(null)
     setSelectedPreset(null)
     setCustomValue("")
     setUseCustom(false)
@@ -136,64 +123,8 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
     ? (qty !== null ? `${review ? "Review" : "Begin"} ${qty} Question${qty === 1 ? "" : "s"}` : "Begin Quiz")
     : (rangeSlice ? `Begin Q${rangeStart}–Q${rangeEnd} (${rangeSlice.length})` : "Begin Quiz")
 
-  // ── Gamification prompt step ──
-  if (step === "gamification") {
-    const count = pendingQuestions?.length ?? 0
-    return (
-      <Modal open={open} onClose={handleClose} title="Enable Gamification?" widthClass="max-w-sm" animated={false}>
-        <div className="flex flex-col items-center gap-6 py-2">
-          {/* Icon badge */}
-          <div className="relative flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-violet-500/20 via-primary/20 to-cyan-500/20 backdrop-blur-sm ring-1 ring-white/10">
-            <ZapIcon size={38} className="text-primary drop-shadow-sm" />
-            <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground shadow">
-              <SparklesIcon size={10} />
-            </span>
-          </div>
-
-          {/* Copy */}
-          <div className="space-y-2 text-center">
-            <p className="text-sm font-medium text-foreground leading-relaxed">
-              Level up your <span className="font-semibold text-primary">{count}-question</span> session {review ? "with reading milestones." : "with streaks, milestone rewards, and cheer animations."}
-            </p>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Prefer a distraction-free environment? Choose <span className="font-medium">No</span> for a clean, focused experience.
-            </p>
-          </div>
-
-          {/* Feature pills */}
-          <div className="flex flex-wrap justify-center gap-2">
-            {(review ? ["📖 Reading milestones"] : ["🔥 Streaks", "🏆 Milestones", "✨ Cheer Effects"]).map((f) => (
-              <span key={f} className="rounded-full border border-primary/20 bg-primary/8 px-3 py-1 text-xs font-medium text-primary">
-                {f}
-              </span>
-            ))}
-          </div>
-
-          {/* Choice buttons */}
-          <div className="grid w-full grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => handleGamificationChoice(false)}
-              className="flex min-h-14 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold text-foreground transition-all hover:border-border/60 hover:bg-muted active:scale-[0.97]"
-            >
-              No, focus mode
-            </button>
-            <button
-              type="button"
-              onClick={() => handleGamificationChoice(true)}
-              className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold text-primary-foreground shadow-sm shadow-primary/30 transition-all hover:bg-primary/90 active:scale-[0.97]"
-            >
-              <ZapIcon size={14} />
-              Yes, let&apos;s go!
-            </button>
-          </div>
-        </div>
-      </Modal>
-    )
-  }
-
   return (
-    <Modal open={open} onClose={handleClose} title={label} widthClass="max-w-md" animated={false}>
+    <Modal open={open} onClose={handleClose} title={quick ? `Quick Practice · ${label}` : label} widthClass="max-w-md" animated={false}>
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
           {sublabel && <><span className="font-medium text-foreground">{sublabel}</span><span className="px-1.5">·</span></>}
@@ -201,7 +132,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
         </p>
 
         {/* Tab switcher */}
-        <div className="flex rounded-lg bg-muted p-1">
+        {!quick && <div className="flex rounded-lg bg-muted p-1">
           <button
             type="button"
             onClick={() => setTab("quantity")}
@@ -222,7 +153,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
             <HashIcon size={12} />
             By Range
           </button>
-        </div>
+        </div>}
 
         {tab === "quantity" ? (
           <>
@@ -230,7 +161,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
             <div>
               <p className="mb-2 text-sm font-medium">How many questions?</p>
               <div className="grid grid-cols-3 gap-2">
-                {PRESETS.filter((n) => n <= available).map((n) => {
+                {(quick ? QUICK_PRESETS : PRESETS).filter((n) => n <= available).map((n) => {
                   const active = !useCustom && selectedPreset === n
                   return (
                     <button
@@ -247,7 +178,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
                     </button>
                   )
                 })}
-                <button
+                {!quick && <button
                   type="button"
                   onClick={handleAll}
                   className={`rounded-lg border px-3 py-2.5 text-sm font-semibold transition-all
@@ -257,12 +188,12 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
                     }`}
                 >
                   All
-                </button>
+                </button>}
               </div>
             </div>
 
             {/* Custom quantity */}
-            <div>
+            {!quick && <div>
               <input
                 type="number"
                 min={1}
@@ -273,7 +204,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
                 aria-label="Custom question quantity"
                 className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
               />
-            </div>
+            </div>}
           </>
         ) : (
           <>
@@ -331,7 +262,22 @@ export function QuantityModal({ open, label, sublabel, questions, mode, review =
           </>
         )}
 
-        {mode === "trial" && !review && (
+        {mode === "trial" && !review && !quick && (
+          <button type="button" role="switch" aria-checked={focusMode} onClick={() => {
+            setFocusMode(!focusMode)
+            try { localStorage.setItem(FOCUS_KEY, String(!focusMode)) } catch {}
+          }} className="flex w-full items-center justify-between gap-3 border-t border-border pt-4 text-left">
+            <span>
+              <span className="block text-sm font-semibold">Focus mode</span>
+              <span className="text-xs text-muted-foreground">Hide game effects during Trial.</span>
+            </span>
+            <span aria-hidden className={`relative h-6 w-11 shrink-0 rounded-full ${focusMode ? "bg-primary" : "bg-muted"}`}>
+              <span className={`absolute top-1 size-4 rounded-full bg-white shadow-sm ${focusMode ? "left-6" : "left-1"}`} />
+            </span>
+          </button>
+        )}
+
+        {mode === "trial" && !review && !quick && (
           <button
             type="button"
             role="switch"
