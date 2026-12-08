@@ -29,7 +29,7 @@ describe("durable account sync", () => {
 
   it("acknowledges retries without incrementing statistics again", async () => {
     query.mockImplementation(async (sql: string) => {
-      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 8, mutation_ids: ["mutation-1"] }] }
+      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 8, acknowledged: true }] }
       return { rows: [] }
     })
     const { POST } = await import("@/app/api/sync/route")
@@ -40,7 +40,7 @@ describe("durable account sync", () => {
 
   it("stores an acknowledgement in the same transaction as a new result", async () => {
     query.mockImplementation(async (sql: string) => {
-      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 7, mutation_ids: ["earlier-mutation"] }] }
+      if (sql.includes("FOR UPDATE")) return { rows: [{ version: 7, acknowledged: false }] }
       if (sql.includes("UPDATE mednexus_progress SET")) return { rows: [{ version: 8, history: [{ questionId: "question-1", isCorrect: true }], streak: 3 }] }
       return { rows: [] }
     })
@@ -48,9 +48,12 @@ describe("durable account sync", () => {
     const response = await POST(new NextRequest("http://test/api/sync", { method: "POST", body: JSON.stringify({ baseVersion: 7, mutationId: "mutation-2", increments: { totalAnswered: 1 } }) }))
     expect(response.status).toBe(200)
     const update = query.mock.calls.find(([sql]) => String(sql).includes("UPDATE mednexus_progress SET"))!
-    expect(JSON.parse(update[1][2])._syncMutationIds).toEqual(["earlier-mutation", "mutation-2"])
-    expect(query.mock.calls.find(([sql]) => String(sql).includes("FOR UPDATE"))?.[0])
-      .toContain("SELECT version, data->'_syncMutationIds' AS mutation_ids")
+    expect(JSON.parse(update[1][2])).not.toHaveProperty("_syncMutationIds")
+    expect(update[1][5]).toBe("mutation-2")
+    expect(update[0]).toContain("$[last - 2047 to last]")
+    const lockedRead = query.mock.calls.find(([sql]) => String(sql).includes("FOR UPDATE"))!
+    expect(lockedRead[0]).toContain("COALESCE((data->'_syncMutationIds') ? $2::text, FALSE) AS acknowledged")
+    expect(lockedRead[1]).toEqual(["learner-1", "mutation-2"])
     expect(update[0]).toContain("RETURNING version, data->'history' AS history, data->'streak' AS streak")
     expect(notify).toHaveBeenCalledWith("learner-1", {
       history: [{ questionId: "question-1", isCorrect: true }],

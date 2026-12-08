@@ -141,30 +141,34 @@ export async function POST(req: NextRequest) {
         await client.query("BEGIN")
         await client.query("INSERT INTO mednexus_users (uid, name) VALUES ($1, $2) ON CONFLICT (uid) DO UPDATE SET name = EXCLUDED.name", [uid, body.name ?? "Clinician"])
         await client.query("INSERT INTO mednexus_progress (uid) VALUES ($1) ON CONFLICT (uid) DO NOTHING", [uid])
-        const previous = await client.query<{ version: number; mutation_ids: string[] | null }>(
-          `SELECT version, data->'_syncMutationIds' AS mutation_ids
+        const previous = await client.query<{ version: number; acknowledged: boolean }>(
+          `SELECT version, COALESCE((data->'_syncMutationIds') ? $2::text, FALSE) AS acknowledged
              FROM mednexus_progress WHERE uid = $1 FOR UPDATE`,
-          [uid],
+          [uid, mutationId ?? null],
         )
-        const acknowledged = previous.rows[0]?.mutation_ids ?? []
-        if (mutationId && acknowledged.includes(mutationId)) {
+        if (previous.rows[0]?.acknowledged) {
           await client.query("ROLLBACK")
           return jsonWithSize({ success: true, version: Number(previous.rows[0].version) }, "POST")
         }
-        const durablePatch = mutationId ? { ...patch, _syncMutationIds: [...acknowledged, mutationId].slice(-2048) } : patch
         const updated = await client.query(
           `UPDATE mednexus_progress SET data = data || $3::jsonb || jsonb_build_object(
              'totalAnswered', COALESCE((data->>'totalAnswered')::int, 0) + $4::int,
-             'totalCorrect', COALESCE((data->>'totalCorrect')::int, 0) + $5::int),
+             'totalCorrect', COALESCE((data->>'totalCorrect')::int, 0) + $5::int)
+             || CASE WHEN $6::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+               '_syncMutationIds', jsonb_path_query_array(
+                 (CASE WHEN jsonb_typeof(data->'_syncMutationIds') = 'array'
+                   THEN data->'_syncMutationIds' ELSE '[]'::jsonb END) || jsonb_build_array($6::text),
+                 '$[last - 2047 to last]'
+               )
+             ) END,
              version = version + 1, updated_at = NOW()
            WHERE uid = $1 AND version = $2
            RETURNING version, data->'history' AS history, data->'streak' AS streak`,
-          [uid, baseVersion, JSON.stringify(durablePatch), answeredDelta, correctDelta],
+          [uid, baseVersion, JSON.stringify(patch), answeredDelta, correctDelta, mutationId ?? null],
         )
         if (!updated.rows.length) {
-          const current = await client.query("SELECT version FROM mednexus_progress WHERE uid = $1", [uid])
           await client.query("ROLLBACK")
-          return jsonWithSize({ error: "Version conflict", version: Number(current.rows[0]?.version ?? 0) }, "POST", 409)
+          return jsonWithSize({ error: "Version conflict", version: Number(previous.rows[0]?.version ?? 0) }, "POST", 409)
         }
         for (const event of history) await client.query(
           "INSERT INTO mednexus_progress_history (uid, event_id, occurred_at, mode, question_id, payload) VALUES ($1,$2,to_timestamp($3 / 1000.0),$4,$5,$6::jsonb) ON CONFLICT DO NOTHING",
