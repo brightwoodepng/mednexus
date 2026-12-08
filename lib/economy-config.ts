@@ -36,8 +36,11 @@ export type StoreCatalogEntry = {
   purchaseOptions?: readonly { id: string; quantity: number; price: number }[]
 }
 
+import type { RepeatRewardRule } from "@/lib/repeat-rewards"
+
 export type EconomyConfig = {
   economyVersion: string
+  repeatReward?: RepeatRewardRule
   reviewCompletionNP?: number
   trialIncorrectNP?: number
   examCorrectNP?: number

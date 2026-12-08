@@ -1,3 +1,4 @@
+import { hasRepeatReduction } from "@/lib/repeat-rewards"
 import { NextRequest, NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
@@ -17,8 +18,17 @@ export async function GET(req: NextRequest) {
     if (!session.rowCount) return NextResponse.json({ error: "Scoring session unavailable" }, { status: 404 })
     const { npConfig, xpConfig } = await getActiveEconomyConfig(pool)
     const trial = npConfig.questionRewards.trialTutor
+    const repeatRule = npConfig.repeatReward
+    const repeats = hasRepeatReduction(repeatRule) ? (await pool.query<{ counts: Record<string, number> }>(
+      `SELECT COALESCE(jsonb_object_agg(p.question_id, p.correct_count), '{}') AS counts
+       FROM mednexus_user_question_progress p
+       JOIN mednexus_exam_sessions s ON s.id=$1 AND s.user_id=$2 AND s.season_id=p.season_id
+       WHERE p.user_id=$2 AND p.reward_scope='trial' AND s.question_ids ? p.question_id`, [sessionId, auth.uid],
+    )).rows[0]?.counts : undefined
     return NextResponse.json({
       enabled: npConfig.enabledEarningModes.mcq_trial_tutor,
+      repeatRule,
+      repeats,
       correctNP: trial.correct,
       incorrectNP: npConfig.trialIncorrectNP ?? 0,
       streakNP: trial.streakThresholds,

@@ -1,5 +1,6 @@
 "use client"
 
+import { NotificationMessage } from "@/components/notification-message"
 import { useState, useEffect, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import type { AppNotification } from "@/lib/types"
@@ -158,21 +159,8 @@ function NotificationRow({
         <p className={`text-sm leading-snug ${n.isRead ? "font-medium text-foreground/70" : "font-bold text-foreground"}`}>
           {n.title}
         </p>
-        <p className={`mt-1 text-sm leading-relaxed ${n.isRead ? "text-muted-foreground/70" : "text-muted-foreground"}`}>
-          {n.body}
-        </p>
-        <div className="mt-2 flex items-center gap-2 flex-wrap">
-          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${typeBadgeClass(n.type as NType)}`}>
-            {n.type}
-          </span>
-          <span className="text-[11px] text-muted-foreground">{fmtTime(n.createdAt)}</span>
-          {n.isRead && (
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground/60">
-              <CheckIcon size={10} />
-              Read
-            </span>
-          )}
-        </div>
+          <NotificationMessage message={n.body} />
+        <p className="mt-2 text-xs text-muted-foreground">{fmtTime(n.createdAt)}</p>
         {n.actionUrl ? <span className="mt-2 inline-flex text-xs font-bold text-primary">{n.actionLabel || "Open"} →</span> : null}
       </div>
 

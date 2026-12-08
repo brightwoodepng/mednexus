@@ -1,5 +1,6 @@
 "use client"
 
+import { NotificationMessage } from "@/components/notification-message"
 import { useState, useEffect, useCallback } from "react"
 
 // ─── Unified item type ────────────────────────────────────────────────────────
@@ -327,22 +328,9 @@ function NotificationRow({
           {item.title}
         </p>
         {item.body && item.body !== item.title && (
-          <p className={`mt-1 text-xs leading-relaxed ${item.isRead ? "text-muted-foreground/70" : "text-muted-foreground"}`}>
-            {item.body}
-          </p>
+          <NotificationMessage message={item.body} />
         )}
-        <div className="mt-2 flex items-center gap-2 flex-wrap">
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${typeBadgeClass(item.type)}`}>
-            {typeBadgeLabel(item.type)}
-          </span>
-          <span className="text-[10px] text-muted-foreground">{fmtTime(item.createdAt)}</span>
-          {item.isRead && (
-            <span className="flex items-center gap-1 text-[10px] text-muted-foreground/60">
-              <CheckIcon size={9} />
-              Read
-            </span>
-          )}
-        </div>
+        <p className="mt-2 text-xs text-muted-foreground">{fmtTime(item.createdAt)}</p>
         {item.actionUrl ? <span className="mt-2 inline-flex text-xs font-bold text-primary">{item.actionLabel || "Open"} →</span> : null}
       </div>
 

@@ -9,7 +9,11 @@ import { createContext, useContext, useState, type ReactNode } from "react"
 import { studyHubFromUrl } from "@/lib/admin-hub-routing"
 import type { StudyHubId } from "@/components/study-hub-switcher"
 
+export type NotificationPreview = { id: string; title: string | null; type: string; message: string }
+
 type ShellState = {
+  latestNotification: { uid: string; item: NotificationPreview } | null
+  setLatestNotification: (value: { uid: string; item: NotificationPreview } | null) => void
   sidebarCollapsed: boolean
   setSidebarCollapsed: (value: boolean) => void
   mobileNavigationOpen: boolean
@@ -40,13 +44,14 @@ export function AuthenticatedApplicationShell({ children }: { children: ReactNod
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const [notificationOpen, setNotificationOpen] = useState(false)
+  const [latestNotification, setLatestNotification] = useState<ShellState["latestNotification"]>(null)
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
   // This state is product navigation, not MCQ quiz mode.
   // Navigation owners update this together with the destination screen and URL.
   // Keeping this setter state-only prevents a partial URL write from racing the
   // learner app's atomic workspace navigation.
   const [activeStudyHub, setActiveStudyHub] = useState<StudyHubId>(() => studyHubFromUrl())
-  return <ShellContext.Provider value={{ sidebarCollapsed, setSidebarCollapsed, mobileNavigationOpen, setMobileNavigationOpen, workspaceSwitcherOpen, setWorkspaceSwitcherOpen, accountMenuOpen, setAccountMenuOpen, appearanceOpen, setAppearanceOpen, notificationOpen, setNotificationOpen, notificationUnreadCount, setNotificationUnreadCount, activeStudyHub, setActiveStudyHub }}>{children}</ShellContext.Provider>
+  return <ShellContext.Provider value={{ sidebarCollapsed, setSidebarCollapsed, mobileNavigationOpen, setMobileNavigationOpen, workspaceSwitcherOpen, setWorkspaceSwitcherOpen, accountMenuOpen, setAccountMenuOpen, appearanceOpen, setAppearanceOpen, notificationOpen, setNotificationOpen, notificationUnreadCount, setNotificationUnreadCount, latestNotification, setLatestNotification, activeStudyHub, setActiveStudyHub }}>{children}</ShellContext.Provider>
 }
 
 /** Shared responsive navigation state, intentionally retained across hub routes. */

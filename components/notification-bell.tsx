@@ -3,7 +3,8 @@
 import { useEffect, useCallback, useRef } from "react"
 import { BellIcon } from "@/components/icons"
 import { NotificationOverlay } from "@/components/notification-overlay"
-import { useApplicationShell } from "@/components/authenticated-application-shell"
+import { useApp } from "@/contexts/app-context"
+import { useApplicationShell, type NotificationPreview } from "@/components/authenticated-application-shell"
 
 // Mutations in the overlay update the badge optimistically, so polling is only a
 // fallback for notifications created outside this browser session.
@@ -22,7 +23,7 @@ function getStoredAuthHeader(): { key: string; value: string } | null {
   return null
 }
 
-async function fetchUnreadCount(): Promise<number> {
+async function fetchUnreadSummary(): Promise<{ total: number; latest?: NotificationPreview } | null> {
   try {
     const headers: Record<string, string> = {}
     const authHeader = getStoredAuthHeader()
@@ -32,16 +33,19 @@ async function fetchUnreadCount(): Promise<number> {
       cache: "no-store",
       headers,
     })
-    if (!response.ok) return 0
+    if (!response.ok) return null
     const data = await response.json()
-    return Number(data.total ?? 0)
+    return { total: Number(data.total ?? 0), latest: data.latest }
   } catch {
-    return 0
+    return null
   }
 }
 
 export function NotificationBell({ borderless = false, realistic = false }: { borderless?: boolean; realistic?: boolean } = {}) {
-  const { notificationOpen: isOpen, setNotificationOpen: setIsOpen, notificationUnreadCount: unreadCount, setNotificationUnreadCount: setUnreadCount } = useApplicationShell()
+  const { user } = useApp()
+  const owner = useRef(user?.uid)
+  owner.current = user?.uid
+  const { setLatestNotification, notificationOpen: isOpen, setNotificationOpen: setIsOpen, notificationUnreadCount: unreadCount, setNotificationUnreadCount: setUnreadCount } = useApplicationShell()
 
   const lastRefreshAt = useRef(0)
   const refreshInFlight = useRef<Promise<void> | null>(null)
@@ -50,15 +54,19 @@ export function NotificationBell({ borderless = false, realistic = false }: { bo
     if (!force && Date.now() - lastRefreshAt.current < UNREAD_STALE_TIME) return
     if (refreshInFlight.current) return refreshInFlight.current
 
-    const request = fetchUnreadCount().then((count) => {
+    const uid = owner.current
+    if (!uid || user?.role !== "user") return
+    const request = fetchUnreadSummary().then((summary) => {
+      if (!summary || owner.current !== uid) return
       lastRefreshAt.current = Date.now()
-      setUnreadCount(count)
+      setUnreadCount(summary.total)
+      setLatestNotification(summary.latest ? { uid, item: summary.latest } : null)
     }).finally(() => {
       refreshInFlight.current = null
     })
     refreshInFlight.current = request
     return request
-  }, [setUnreadCount])
+  }, [setUnreadCount, setLatestNotification, user?.role])
 
   useEffect(() => {
     const check = async () => {
@@ -69,9 +77,11 @@ export function NotificationBell({ borderless = false, realistic = false }: { bo
     const timer = setInterval(() => { void check() }, POLL_INTERVAL)
     const onVisibility = () => { if (document.visibilityState === "visible") void check() }
     document.addEventListener("visibilitychange", onVisibility)
+    window.addEventListener("online", onVisibility)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", onVisibility)
+      window.removeEventListener("online", onVisibility)
     }
   }, [refresh])
 

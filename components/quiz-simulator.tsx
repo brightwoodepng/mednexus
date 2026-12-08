@@ -62,9 +62,9 @@ function TrialRewardPopup({ np, xp }: { np: number; xp: number }) {
   return (
     <div role="status" className="np-float-toast pointer-events-none fixed left-1/2 top-24 z-[150] -translate-x-1/2 rounded-full border border-border bg-card px-4 py-1.5 text-sm font-semibold shadow-lg motion-reduce:animate-none">
       <span className="sr-only">Estimated reward</span>
-      {np > 0 && <span className="text-emerald-700 dark:text-emerald-300">+{np} NP</span>}
-      {np > 0 && xp > 0 && <span aria-hidden="true" className="mx-2 text-muted-foreground">·</span>}
-      {xp > 0 && <span className="text-violet-700 dark:text-violet-300">+{xp} XP</span>}
+      <span className="text-emerald-700 dark:text-emerald-300">+{np} NP</span>
+      <span aria-hidden="true" className="mx-2 text-muted-foreground">·</span>
+      <span className="text-violet-700 dark:text-violet-300">+{xp} XP</span>
     </div>
   )
 }
@@ -755,7 +755,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
                 </div>
                 <div className="flex flex-col gap-4 bg-card p-4 sm:p-5">
                   <div>
-                    <h4 className="mb-1 text-sm font-semibold text-foreground">Explanation</h4>
                     {current.explanation?.details ? <RichText content={current.explanation.details} /> :
                       <p className="text-sm text-muted-foreground">An explanation is not available for this question.</p>}
                   </div>

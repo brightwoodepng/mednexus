@@ -13,6 +13,7 @@
  * only its answer choices, which are checked against the stored correctAnswer.
  */
 
+import { hasRepeatReduction, repeatRewardMultiplier } from "@/lib/repeat-rewards"
 import { NextRequest, NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { requireRegisteredUser, unauthorized, identityMismatch } from "@/lib/request-auth"
@@ -230,14 +231,23 @@ export async function POST(
         return NextResponse.json({ error: "No completed match answers to score" }, { status: 422 })
       }
 
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:activity-integrity:${playerId}`])
+      const repeatRule = economyConfig.repeatReward
+      const prior = hasRepeatReduction(repeatRule) && correctQuestions.length ? await client.query<{ question_id: string; correct_count: number }>(
+        `SELECT question_id, correct_count FROM mednexus_user_question_progress
+         WHERE season_id=$1 AND user_id=$2 AND reward_scope='multiplayer' AND question_id=ANY($3::text[])`,
+        [season.id, playerId, correctQuestions.map(question => question.id)],
+      ) : { rows: [] }
+      const repeatCounts = new Map(prior.rows.map(row => [row.question_id, row.correct_count]))
       const questionCredits: NPCredit[] = []
       let multiplayerQuestionNP = 0
       let multiplayerCorrectXP = 0
       for (const question of correctQuestions) {
-        const amount = economyConfig.gameRewards.multiplayer.correctAnswer
+        const multiplier = repeatRewardMultiplier(repeatCounts.get(question.id) ?? 0, repeatRule)
+        const amount = Math.floor(economyConfig.gameRewards.multiplayer.correctAnswer * multiplier)
         if (amount > 0) questionCredits.push({ source: "multiplayer_question", sourceId: `${pin}:${playerId}:${question.id}`, amount, metadata: { mode: room.mode, questionId: question.id, rewardScope: "multiplayer" } })
         multiplayerQuestionNP += amount
-        multiplayerCorrectXP += xpConfig.multiplayer.correct
+        multiplayerCorrectXP += Math.floor(xpConfig.multiplayer.correct * multiplier)
         await client.query(
           `INSERT INTO mednexus_user_question_progress(season_id,user_id,question_id,reward_scope,correct_count,discipline)
            VALUES($1,$2,$3,'multiplayer',1,$4)

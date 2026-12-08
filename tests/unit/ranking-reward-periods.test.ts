@@ -26,9 +26,9 @@ describe("ranking rewards", () => {
 
   it("uses current store pricing and preserves prices, caps and clinical thresholds", () => {
     const np = { ...ECONOMY_CONFIG, store: { ...ECONOMY_CONFIG.store, catalog: {
-      ...ECONOMY_CONFIG.store.catalog, lifeline_freeze: { ...ECONOMY_CONFIG.store.catalog.lifeline_freeze, price: 300 },
+      ...ECONOMY_CONFIG.store.catalog, frame_mythic_heartbeat: { ...ECONOMY_CONFIG.store.catalog.frame_mythic_heartbeat, price: 20000 },
     } } }
-    expect(earningPresets.map(preset => earningPresetRates(np, preset).npPerCorrect)).toEqual([12, 6, 3])
+    expect(earningPresets.map(preset => earningPresetRates(np, preset).npPerCorrect)).toEqual([200, 80, 40])
     for (const preset of earningPresets) {
       const draft = applyEarningPreset(np, XP_CONFIG, preset)
       expect(validateEconomyConfig(draft.np, draft.xp)).toEqual([])
