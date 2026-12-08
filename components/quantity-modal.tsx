@@ -18,7 +18,7 @@ interface QuantityModalProps {
   onStart: (questions: Question[], gamificationEnabled: boolean, lockAnswers: boolean) => void
 }
 
-const QUICK_PRESETS = [5, 10, 20, 30, 50, 100, 150] as const
+const QUICK_PRESETS = [5, 10, 15, 20, 25, 30, 50, 100, 150] as const
 const FOCUS_KEY = "mednexus:trial-focus"
 const PRESETS = [10, 20, 50, 75, 100, 150] as const
 type Tab = "quantity" | "range"
@@ -124,12 +124,12 @@ export function QuantityModal({ open, label, sublabel, questions, mode, quick = 
     : (rangeSlice ? `Begin Q${rangeStart}–Q${rangeEnd} (${rangeSlice.length})` : "Begin Quiz")
 
   return (
-    <Modal open={open} onClose={handleClose} title={quick ? `Quick Practice · ${label}` : label} widthClass="max-w-md" animated={false}>
+    <Modal open={open} onClose={handleClose} title={label} widthClass="max-w-md" animated={false}>
       <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
+        {!quick && <p className="text-sm text-muted-foreground">
           {sublabel && <><span className="font-medium text-foreground">{sublabel}</span><span className="px-1.5">·</span></>}
           {available} questions
-        </p>
+        </p>}
 
         {/* Tab switcher */}
         {!quick && <div className="flex rounded-lg bg-muted p-1">
@@ -159,14 +159,15 @@ export function QuantityModal({ open, label, sublabel, questions, mode, quick = 
           <>
             {/* Preset buttons */}
             <div>
-              <p className="mb-2 text-sm font-medium">How many questions?</p>
-              <div className="grid grid-cols-3 gap-2">
+              {!quick && <p className="mb-2 text-sm font-medium">How many questions?</p>}
+              <div role="group" aria-label="Question count" className="grid grid-cols-3 gap-2">
                 {(quick ? QUICK_PRESETS : PRESETS).filter((n) => n <= available).map((n) => {
                   const active = !useCustom && selectedPreset === n
                   return (
                     <button
                       key={n}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handlePreset(n)}
                       className={`rounded-lg border px-3 py-2.5 text-sm font-semibold transition-all
                         ${active
@@ -303,7 +304,7 @@ export function QuantityModal({ open, label, sublabel, questions, mode, quick = 
           onClick={handleStart}
           className="flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <span>{startLabel}</span>
+          <span>{quick ? "Start" : startLabel}</span>
           <ArrowRightIcon size={15} />
         </button>
       </div>
