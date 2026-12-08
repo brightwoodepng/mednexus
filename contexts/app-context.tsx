@@ -95,18 +95,30 @@ function nextStreak(progress: UserProgress): number {
   return 1
 }
 
-function saveLocal(uid: string, progress: UserProgress) {
+// Store the verified version with the snapshot in one write. Optimistic local
+// edits omit it so a reload can reconcile against the server.
+function saveLocal(uid: string, progress: UserProgress, snapshotVersion?: number) {
   try {
-    localStorage.setItem(LS_PROGRESS + "-" + uid, JSON.stringify(progress))
+    localStorage.setItem(LS_PROGRESS + "-" + uid, JSON.stringify({ ...progress, _cachedSnapshotVersion: snapshotVersion }))
   } catch {}
 }
 
-function loadLocal(uid: string): UserProgress {
+function loadLocalSnapshot(uid: string): { progress: UserProgress; version?: number } {
   try {
     const raw = localStorage.getItem(LS_PROGRESS + "-" + uid)
-    if (raw) return { ...EMPTY_PROGRESS, ...JSON.parse(raw) }
+    if (raw) {
+      const { _cachedSnapshotVersion, ...progress } = JSON.parse(raw)
+      return {
+        progress: { ...EMPTY_PROGRESS, ...progress },
+        version: Number.isSafeInteger(_cachedSnapshotVersion) && _cachedSnapshotVersion >= 0 ? _cachedSnapshotVersion : undefined,
+      }
+    }
   } catch {}
-  return EMPTY_PROGRESS
+  return { progress: EMPTY_PROGRESS }
+}
+
+function loadLocal(uid: string): UserProgress {
+  return loadLocalSnapshot(uid).progress
 }
 
 function clearLocalLearnerState(uid: string) {
@@ -280,13 +292,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const mutation = pendingMutations.current[0]
         let result = await apiPost(owner.name, mutation, syncVersionRef.current, auth)
         if (userRef.current?.uid !== owner.uid) return false
-        if (result.conflict) {
-          const remote = await apiGet(auth)
-          if (userRef.current?.uid !== owner.uid) return false
-          if (remote) {
-            syncVersionRef.current = remote.version
-            result = await apiPost(owner.name, mutation, remote.version, auth)
-          }
+        if (result.conflict && result.version !== undefined) {
+          syncVersionRef.current = result.version
+          result = await apiPost(owner.name, mutation, result.version, auth)
         }
         if (userRef.current?.uid !== owner.uid) return false
         if (!result.ok || result.version === undefined) {
@@ -353,7 +361,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!authReady || user?.role !== "user") return
     const ownerId = user.uid
-    snapshotVersionRef.current = undefined
     let cancelled = false
     let refreshing = false
     const refreshProgress = async () => {
@@ -376,7 +383,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         persistPendingMutations()
         const next = applyPendingMutations(remote.progress, pendingMutations.current)
         progressRef.current = next
-        saveLocal(ownerId, next)
+        saveLocal(ownerId, next, pendingMutations.current.length === 0 ? remote.version : undefined)
         setProgress(next)
         setCloudEnabled(pendingMutations.current.length === 0)
       } finally { refreshing = false }
@@ -421,7 +428,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (role === "user") {
           if (typeof navigator !== "undefined" && !navigator.onLine) {
-            const local = loadLocal(uid)
+            const { progress: local, version } = loadLocalSnapshot(uid)
+            snapshotVersionRef.current = version
+            syncVersionRef.current = version ?? storedSyncVersion(uid) ?? 0
             setUser({ uid, name, role: "user", sessionVerified: false, status, classLevel, level: classLevel })
             setProgress(local)
             setRequiresPasswordUpdate(needsPwUpdate)
@@ -433,8 +442,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // Locally persisted identity and role data are never authoritative.
           const account = await getSessionAccount()
           if (account === undefined) {
+            const { progress: local, version } = loadLocalSnapshot(uid)
+            snapshotVersionRef.current = version
+            syncVersionRef.current = version ?? storedSyncVersion(uid) ?? 0
             setUser({ uid, name, role: "user", sessionVerified: false, status, classLevel, level: classLevel })
-            setProgress(loadLocal(uid))
+            setProgress(local)
             setRequiresPasswordUpdate(needsPwUpdate)
             setCloudEnabled(false)
             setAuthReady(true)
@@ -450,7 +462,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return
           }
 
-          const local = loadLocal(account.uid)
+          const { progress: local, version } = loadLocalSnapshot(account.uid)
+          snapshotVersionRef.current = version
+          syncVersionRef.current = version ?? storedSyncVersion(account.uid) ?? 0
           const appUser: AppUser = {
             uid: account.uid,
             name: account.name,
@@ -472,18 +486,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setProgress(local)
           setRequiresPasswordUpdate(needsPwUpdate)
 
-          const remote = await apiGet(tokenRef.current)
-          if (remote) {
-            syncVersionRef.current = remote.version
-            try { localStorage.setItem(syncVersionStorageKey(account.uid), String(remote.version)) } catch {}
-            setCloudEnabled(true)
-            if (remote.progress) {
-              const reconciled = applyPendingMutations(remote.progress, pendingMutations.current)
-              setProgress(reconciled)
-              saveLocal(account.uid, reconciled)
-            }
-            setUser((current) => current ? { ...current, name: remote.name } : current)
-          }
           setAuthReady(true)
           return
         }
@@ -631,7 +633,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const account = await getSessionAccount()
       const accountUid = account?.uid ?? uid
       restorePendingMutations(accountUid)
-      const local = loadLocal(accountUid)
+      const { progress: local, version } = loadLocalSnapshot(accountUid)
+      snapshotVersionRef.current = version
+      syncVersionRef.current = version ?? storedSyncVersion(accountUid) ?? 0
       const appUser: AppUser = {
         uid: accountUid,
         name: account?.name ?? name,
@@ -648,19 +652,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setProgress(local)
       setRequiresPasswordUpdate(!!needsPw)
       setCloudEnabled(false)
-
-      syncVersionRef.current = storedSyncVersion(accountUid) ?? 0
-      const remote = await apiGet(tokenRef.current)
-      if (remote) {
-        syncVersionRef.current = remote.version
-        try { localStorage.setItem(syncVersionStorageKey(accountUid), String(remote.version)) } catch {}
-        setCloudEnabled(true)
-        if (remote.progress) {
-          const reconciled = applyPendingMutations(remote.progress, pendingMutations.current)
-          setProgress(reconciled)
-          saveLocal(accountUid, reconciled)
-        }
-      }
 
       return { ok: true }
     } catch {
