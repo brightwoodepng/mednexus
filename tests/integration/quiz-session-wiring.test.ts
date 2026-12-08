@@ -19,6 +19,15 @@ describe("quiz session lifecycle wiring", () => {
     expect(app).toContain('secondaryLabel="Discard"')
   })
 
+  it("uses checkpoint counts on the dashboard and loads questions only on the quiz screen", async () => {
+    const app = await readFile("components/mednexus-app.tsx", "utf8")
+    const restore = app.slice(app.indexOf('if (screen !== "quiz" || activeQuiz'), app.indexOf("const restoreFromLocation"))
+    expect(restore).toContain("loadQuestionsByIds(stored.questionIds")
+    expect(restore).toContain("controller.abort()")
+    expect(app).toContain("of {resumeCandidate.session.questionIds.length} questions answered")
+    expect(app).not.toContain("resumeCandidate.questions.length")
+  })
+
   it("reuses the persisted scoring activity when resuming", async () => {
     const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
     expect(quiz).toContain("sessionRef.current.scoringSessionId")
