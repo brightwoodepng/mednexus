@@ -1,3 +1,4 @@
+import { defaultRepeatReward } from "@/lib/repeat-rewards"
 import type { Pool, PoolClient } from "pg"
 import { ECONOMY_CONFIG, type EconomyConfig } from "@/lib/economy-config"
 import { XP_CONFIG } from "@/lib/xp-config"
@@ -17,14 +18,14 @@ function clone<T>(value: T): T {
 }
 
 export function defaultEconomyConfigSnapshot(): EconomyConfigSnapshot {
-  return { version: `${ECONOMY_CONFIG.economyVersion}/${XP_CONFIG.version}`, npConfig: { reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...clone(ECONOMY_CONFIG) }, xpConfig: clone(XP_CONFIG) }
+  return { version: `${ECONOMY_CONFIG.economyVersion}/${XP_CONFIG.version}`, npConfig: { repeatReward: defaultRepeatReward, reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...clone(ECONOMY_CONFIG) }, xpConfig: clone(XP_CONFIG) }
 }
 
 export async function getActiveEconomyConfig(db: Queryable): Promise<EconomyConfigSnapshot> {
   try {
     const result = await db.query(`SELECT version,np_config,xp_config FROM mednexus_economy_config_revisions WHERE is_active=TRUE LIMIT 1`)
     const row = result.rows[0]
-    if (row) return { version: String(row.version), npConfig: { reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...row.np_config }, xpConfig: { reviewCompletionXP: 0, ...row.xp_config } }
+    if (row) return { version: String(row.version), npConfig: { repeatReward: defaultRepeatReward, reviewCompletionNP: 0, trialIncorrectNP: 0, examCorrectNP: 1, examIncorrectNP: 1, ...row.np_config }, xpConfig: { reviewCompletionXP: 0, ...row.xp_config } }
   } catch (error) {
     // Deployments remain readable during the migration rollout. The admin
     // workspace itself reports the missing schema and cannot mutate it.
@@ -47,6 +48,11 @@ export function validateEconomyConfig(npConfig: unknown, xpConfig: unknown): str
   const xp = xpConfig as { clinicalRanks?: Array<{ minimumXP?: number }> } | null
   const thresholds = xp?.clinicalRanks?.map(rank => Number(rank.minimumXP)) ?? []
   if (thresholds.some((value, index) => index > 0 && value <= thresholds[index - 1])) errors.push("Clinical rank XP thresholds must increase from one rank to the next.")
+  const repeat = (npConfig as { repeatReward?: { percent?: number; maxRewardedRepeats?: number } } | null)?.repeatReward
+  if (repeat && (!Number.isInteger(repeat.percent) || repeat.percent! < 0 || repeat.percent! > 100 ||
+    !Number.isSafeInteger(repeat.maxRewardedRepeats) || repeat.maxRewardedRepeats! < 0)) {
+    errors.push("Repeat rewards require a percentage from 0 to 100 and a non-negative whole number of repeats.")
+  }
   const np = npConfig as { examRewards?: { accuracyMultipliers?: Array<{ minimumAccuracy?: number }> }; enabledEarningModes?: Record<string, unknown> } | null
   const accuracyBands = np?.examRewards?.accuracyMultipliers?.map(item => Number(item.minimumAccuracy)) ?? []
   if (accuracyBands.some((value, index) => value < 0 || value > 100 || (index > 0 && value <= accuracyBands[index - 1]))) errors.push("Exam accuracy thresholds must increase and remain between 0 and 100.")

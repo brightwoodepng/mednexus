@@ -378,7 +378,9 @@ export async function POST(req: NextRequest) {
       }
       const bountyCredit = await applyNPCredits(client, auth.uid, bountyCredits)
 
+      const multiplierByQuestion = new Map(anti.perQuestion.map(attempt => [attempt.questionId, attempt.rewardMultiplier ?? 1]))
       const xpCredits = sessionXPCredits({
+        rewardMultipliers: sessionData.map(attempt => multiplierByQuestion.get(attempt.questionId) ?? 1),
         userId: auth.uid, seasonId, sessionId, mode: session.mode, attempts: sessionData,
         meaningfulCompletion: session.mode === "exam" ? total > 0 : meaningfulSoloCompletion,
         firstDailyCompletion: canAwardFirstCompletion, accuracy, isNewHigh,

@@ -10,6 +10,7 @@ import { sortByUrgency } from "@/lib/srs"
 import type { Screen } from "@/lib/view"
 import type { QuizMode, BlockResult, HistoryEntry, Question, ExamScore, TheoryStudyMode } from "@/lib/types"
 import { AuthScreen } from "@/components/auth-screen"
+import { DashboardNotification } from "@/components/dashboard-notification"
 import { Dashboard } from "@/components/dashboard"
 import { ReviewWorkspace } from "@/components/review-workspace"
 import { ModuleLibrary } from "@/components/module-library"
@@ -500,7 +501,6 @@ export function MedNexusApp() {
     mode: QuizMode
     questions: Question[]
     answers: Record<string, string | string[] | null>
-    gamifiedTrial?: boolean
     earnedNP?: number
     earnedXP?: number
     payoutError?: string
@@ -817,7 +817,6 @@ export function MedNexusApp() {
       mode: activeQuiz.mode,
       questions: activeQuiz.questions,
       answers,
-      gamifiedTrial: activeQuiz.mode === "trial" && activeQuiz.gamificationEnabled,
       earnedNP,
       earnedXP,
       payoutError,
@@ -922,6 +921,7 @@ export function MedNexusApp() {
       ) : activeStudyHub === "mcq-qbank" && MCQ_HEADER_TITLES[safeScreen] ? <WorkspaceHeaderTitle title={MCQ_HEADER_TITLES[safeScreen]} screen={safeScreen} /> : undefined}
       hideBottomNavigation={isExamActive || (activeStudyHub === "theory-vault" && theoryQuestionOpen)}
     >
+          {(safeScreen === "dashboard" || safeScreen === "theory-dashboard") && <DashboardNotification />}
           {(safeScreen === "dashboard" || safeScreen === "theory-dashboard") && resumeCandidate?.mode === "trial" && (
             <section className="relative mb-4 overflow-hidden rounded-2xl border border-primary/30 bg-primary/10 px-4 py-3 text-foreground shadow-sm sm:px-5" aria-label="Saved MCQ attempt">
               <div className="relative flex items-center justify-between gap-3">
@@ -981,7 +981,7 @@ export function MedNexusApp() {
           {safeScreen === "store-cosmetics" && <NexusStoreCosmeticsPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "store-vault" && <NexusStoreVaultPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "results" && !lastResult && <p role="status">The results for this attempt are unavailable on this device.</p>}
-          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} gamifiedTrial={lastResult.gamifiedTrial} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
+          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
     </LearnerWorkspaceShell>
       {preparingQuiz && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 backdrop-blur-sm"><p role="status" className="rounded-xl bg-card p-5 font-semibold shadow-lg">Loading questions…</p></div>}
       <Modal open={Boolean(quizSetupError)} onClose={() => setQuizSetupError("")} title="Unable to open questions"><p role="alert">{quizSetupError}</p></Modal>

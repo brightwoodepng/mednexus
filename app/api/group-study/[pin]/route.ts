@@ -1,3 +1,4 @@
+import { hasRepeatReduction, repeatRewardMultiplier } from "@/lib/repeat-rewards"
 import { academicAccessEnabled, learnerAcademicLevel } from "@/lib/content-academic-levels"
 import { NextResponse } from "next/server"
 import type { PoolClient } from "pg"
@@ -318,8 +319,17 @@ async function rewardAnswer(client: PoolClient, room: RoomRow, question: RoomQue
   const runtime=await getActiveEconomyConfig(client),economyConfig=runtime.npConfig,xpConfig=runtime.xpConfig
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:activity-integrity:${userId}`])
   let earned = 0
+  let multiplier = 1
   if (correct) {
-    const requested = economyConfig.gameRewards.groupStudy.correctAnswer
+    if (hasRepeatReduction(economyConfig.repeatReward)) {
+      const prior = await client.query<{ correct_count: number }>(
+        `SELECT correct_count FROM mednexus_user_question_progress
+         WHERE season_id=$1 AND user_id=$2 AND reward_scope='group_study' AND question_id=$3`,
+        [season.id, userId, question.question_id],
+      )
+      multiplier = repeatRewardMultiplier(prior.rows[0]?.correct_count ?? 0, economyConfig.repeatReward)
+    }
+    const requested = Math.floor(economyConfig.gameRewards.groupStudy.correctAnswer * multiplier)
     const credit = await applyNPCredits(client, userId, requested > 0 ? [{
       source: "group_study_question", sourceId: `group-study:${room.id}:${question.id}:correct`, amount: requested,
       metadata: { mode: "group-study", roomId: room.id, questionId: question.question_id, description: "Group Study correct answer" },
@@ -342,7 +352,7 @@ async function rewardAnswer(client: PoolClient, room: RoomRow, question: RoomQue
   await recordDailyActivity(client, userId, 1, correct ? 1 : 0)
   const xpCredits: XPCredit[] = [{
     source: "question", sourceId: `group-study:${room.id}:${question.id}:question`,
-    amount: correct ? xpConfig.groupStudy.correct : xpConfig.groupStudy.incorrect,
+    amount: correct ? Math.floor(xpConfig.groupStudy.correct * multiplier) : xpConfig.groupStudy.incorrect,
     seasonId: season.id, metadata: { mode: "group-study", roomId: room.id, questionId: question.question_id, ...(correct ? {} : { category: "incorrect_attempt" }), label: correct ? "Group Study correct answer" : "Group Study attempt" },
   }]
   const xp = await applyXPCredits(client, userId, xpCredits)

@@ -2,13 +2,13 @@ import { ECONOMY_CONFIG, type EconomyConfig } from "@/lib/economy-config"
 import { XP_CONFIG } from "@/lib/xp-config"
 
 export const earningPresets = [
-  { name: "Easy", target: 25, xpPerCorrect: 16 },
-  { name: "Moderate", target: 50, xpPerCorrect: 10 },
-  { name: "Difficult", target: 100, xpPerCorrect: 5 },
+  { name: "Easy", target: 100, xpPerCorrect: 25 },
+  { name: "Moderate", target: 250, xpPerCorrect: 16 },
+  { name: "Difficult", target: 500, xpPerCorrect: 10 },
 ] as const
 
 export function earningPresetRates(np: EconomyConfig, preset: typeof earningPresets[number]) {
-  const price = np.store.catalog.lifeline_freeze?.price ?? ECONOMY_CONFIG.store.catalog.lifeline_freeze.price
+  const price = np.store.catalog.frame_mythic_heartbeat?.price ?? ECONOMY_CONFIG.store.catalog.frame_mythic_heartbeat.price
   const npPerCorrect = Math.max(1, Math.ceil(price / preset.target))
   return { price, npPerCorrect, xpPerCorrect: preset.xpPerCorrect, answers: Math.ceil(price / npPerCorrect) }
 }

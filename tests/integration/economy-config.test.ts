@@ -69,18 +69,18 @@ describe("versioned economy configuration", () => {
     expect(300 + 350 + 300 + 250 + 250).toBeLessThanOrEqual(ECONOMY_CONFIG.repeatableDailyCeiling)
   })
 
-  it("keeps activity history without repeat penalties or daily caps", () => {
+  it("uses the configured repeat policy without daily caps", () => {
     const antiFarming = readFileSync("lib/anti-farming.ts", "utf8")
     const groupStudy = readFileSync("app/api/group-study/[pin]/route.ts", "utf8")
     const multiplayer = readFileSync("app/api/game-rooms/[pin]/score/route.ts", "utf8")
     const migration = readFileSync("migrations/2026-08-24-economy-v3-scoped-repeats.sql", "utf8")
     const database = readFileSync("lib/db.ts", "utf8")
     expect(antiFarming).toContain('type QuestionRewardScope = "trial" | "exam" | "solo_game" | "group_study" | "multiplayer"')
-    expect(antiFarming).not.toContain("AND reward_scope = $4")
+    expect(antiFarming).toContain("hasRepeatReduction(config.repeatReward)")
     expect(groupStudy).toContain("'group_study',1")
     expect(multiplayer).toContain("'multiplayer',1")
     expect(groupStudy).not.toContain("dailyRewardRemaining")
-    expect(multiplayer).not.toContain("repeatRewardMultipliers")
+    expect(multiplayer).toContain("repeatRewardMultiplier(")
     expect(migration).toContain("PRIMARY KEY (season_id, user_id, question_id, reward_scope)")
     expect(database).toContain("PRIMARY KEY (season_id,user_id,question_id,reward_scope)")
   })

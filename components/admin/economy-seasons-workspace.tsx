@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   BarChart3,
+  Info,
   Download,
   Gift,
   History,
@@ -109,6 +110,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [tab, setTab] = useState<Tab>("overview");
+  const [activity, setActivity] = useState("Trial and Tutor");
   const [period, setPeriod] = useState<RankingRewardPeriod>("monthly");
   const [periodKey, setPeriodKey] = useState(() => previousRankingPeriod("monthly"));
   const [rewardPreview, setRewardPreview] = useState<RewardPreview | null>(null);
@@ -399,7 +401,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
           {canReset && (
             <section className={card}>
               <h2 className="font-bold">Earning presets</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Set practice and game earning rates using the current Freeze lifeline price. Review the draft before activating it.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Set practice and game earning rates using the price of the Mythic Heartbeat frame. Review the draft before activating it.</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-3">
                 {earningPresets.map((preset) => {
                   const np = npConfig as unknown as EconomyConfig;
@@ -413,7 +415,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                   }}>
                     <span className="block font-bold">{preset.name}</span>
                     <span className="block text-xs text-muted-foreground">{rates.npPerCorrect} NP and {rates.xpPerCorrect} XP per correct Trial answer</span>
-                    <span className="block text-xs text-muted-foreground">{rates.answers} correct answers for {rates.price} NP before bonuses</span>
+                    <span className="block text-xs text-muted-foreground">{rates.answers} correct answers for the {rates.price.toLocaleString()} NP frame</span>
                   </button>;
                 })}
               </div>
@@ -421,34 +423,41 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
           )}
           <section className={card}>
             <h2 className="font-bold">Rewards by activity</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Set NP and XP for each activity. Awards follow these rates without daily caps or repeat reductions.</p>
-            <div className="mt-4 space-y-3">
-              {activityRules.map(({ label, np, xp }, index) => (
-                <details key={label} open={index === 0} className="rounded-xl border bg-background">
-                  <summary className="cursor-pointer px-4 py-3 text-sm font-bold">{label}</summary>
-                  <div className="grid gap-4 border-t p-4 md:grid-cols-2">
-                    {([
-                      { currency: "NP", paths: np, config: npConfig, setConfig: setNPConfig },
-                      { currency: "XP", paths: xp, config: xpConfig, setConfig: setXPConfig },
-                    ] as const).map(({ currency, paths, config, setConfig }) => (
-                      <div key={currency} className="space-y-3">
-                        <h3 className="text-sm font-semibold">{currency}</h3>
-                        {paths.map(([name, path]) => (
-                          <div key={path}>
-                            <p className="mb-1 text-xs font-medium text-muted-foreground">{name}</p>
-                            <ConfigFields path={`${label}.${currency}.${path}`} value={getRuleValue(config, path)} set={(value) => {
-                              setConfig(updateRuleValue(config, path.split("."), value));
-                              setConfigPreview([]);
-                              setConfigConfirmation("");
-                            }} />
-                          </div>
-                        ))}
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Reward activity">
+              {activityRules.map(({ label }) => <button key={label} type="button" aria-pressed={activity === label}
+                onClick={() => setActivity(label)} className="min-h-10 rounded-lg border px-3 text-sm font-semibold aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary">{label}</button>)}
+            </div>
+            {activityRules.filter(({ label }) => label === activity).map(({ label, np, xp }) => (
+              <div key={label} className="mt-4 grid gap-4 md:grid-cols-2">
+                {([
+                  { currency: "NP", paths: np, config: npConfig, setConfig: setNPConfig },
+                  { currency: "XP", paths: xp, config: xpConfig, setConfig: setXPConfig },
+                ] as const).filter(column => column.paths.length).map(({ currency, paths, config, setConfig }) => (
+                  <div key={currency} className="space-y-3 rounded-xl border bg-background p-4">
+                    <h3 className="font-semibold">{currency === "NP" ? "Nexus Points (NP)" : "Experience (XP)"}</h3>
+                    {paths.map(([name, path]) => (
+                      <div key={path} className="border-t pt-3">
+                        <RuleLabel label={name} field={path.split(".").at(-1)!} />
+                        <ConfigFields path={`${label}.${currency}.${path}`} value={getRuleValue(config, path)} set={(value) => {
+                          setConfig(updateRuleValue(config, path.split("."), value));
+                          setConfigPreview([]);
+                          setConfigConfirmation("");
+                        }} />
                       </div>
                     ))}
                   </div>
-                </details>
-              ))}
-            </div>
+                ))}
+              </div>
+            ))}
+          </section>
+          <section className={card}>
+            <h2 className="font-bold">Repeat-question rewards</h2>
+            <p className="my-2 text-sm text-muted-foreground">Applies to NP and XP for correct answers after the first correct attempt in that activity.</p>
+            <ConfigFields path="Repeat rewards" value={npConfig.repeatReward} set={(value) => {
+              setNPConfig({ ...npConfig, repeatReward: value });
+              setConfigPreview([]);
+              setConfigConfirmation("");
+            }} />
           </section>
           {canReset && (
             <section
@@ -957,6 +966,39 @@ function displayValue(value: unknown) {
   if (value === null) return "None";
   return String(value);
 }
+const ruleHelp: Record<string, string> = {
+  percent: "Share of the usual NP and XP paid on a repeat. 50 gives half the usual reward. 0 turns repeat rewards off.",
+  maxRewardedRepeats: "Number of repeat correct answers that can still earn points. 0 allows unlimited repeats at the percentage above.",
+  correct: "Points for a correct answer before streak or completion bonuses.",
+  incorrect: "Points given for an incorrect answer.",
+  trialIncorrectNP: "NP awarded for submitting an incorrect Trial answer.",
+  examCorrectNP: "Base NP per correct Exam answer before the accuracy multiplier.",
+  examIncorrectNP: "Base NP per incorrect Exam answer before the accuracy multiplier.",
+  correctAnswer: "Base points for one correct answer in this activity.",
+  minimum: "How many correct answers in a row are needed for this bonus.",
+  minimumAnswered: "How many answers are needed for this completion bonus.",
+  minimumAccuracy: "The score percentage needed to qualify for this tier.",
+  multiplier: "Number the base NP is multiplied by. 1.5 means 50% more.",
+  completion: "Extra points when the activity is submitted.",
+  streak5: "Extra XP per correct answer from the fifth correct answer in a row.",
+  streak10: "Extra XP per correct answer from the tenth correct answer in a row.",
+  reviewCompletionNP: "NP for finishing a Review session.",
+  reviewCompletionXP: "XP for finishing a Review session.",
+  minimumXP: "Lifetime XP needed to reach this clinical rank.",
+};
+function RuleLabel({ label, field }: { label: string; field: string }) {
+  const help = ruleHelp[field];
+  return <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+    <span className="text-xs font-semibold">{label}</span>
+    {help && <details className="contents">
+      <summary className="flex cursor-pointer list-none items-center text-muted-foreground hover:text-primary" aria-label={`Help for ${label}`}>
+        <Info size={14} aria-hidden="true" />
+      </summary>
+      <p className="basis-full rounded-md bg-muted px-2 py-1 text-xs leading-relaxed text-muted-foreground">{help}</p>
+    </details>}
+  </div>;
+}
+
 function ConfigFields({
   value,
   path,
@@ -1054,7 +1096,7 @@ function ConfigFields({
     return (
       <div className="grid gap-3 sm:grid-cols-2">
         {Object.entries(value).filter(([key]) => !removedRewardFields.has(key)).map(([key, item]) => (
-          <label
+          <div
             key={key}
             className={
               Array.isArray(item) || (typeof item === "object" && item !== null)
@@ -1062,9 +1104,7 @@ function ConfigFields({
                 : ""
             }
           >
-            <span className="mb-1.5 block text-xs font-bold">
-              {labelFor(key)}
-            </span>
+            <RuleLabel label={key === "percent" ? "Repeat reward (%)" : key === "maxRewardedRepeats" ? "Maximum rewarded repeats" : labelFor(key)} field={key} />
             <ConfigFields
               value={item}
               path={`${path}.${key}`}
@@ -1072,7 +1112,7 @@ function ConfigFields({
                 set({ ...(value as Record<string, unknown>), [key]: next })
               }
             />
-          </label>
+          </div>
         ))}
       </div>
     );

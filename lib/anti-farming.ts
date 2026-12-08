@@ -1,3 +1,4 @@
+import { hasRepeatReduction, repeatRewardMultiplier } from "@/lib/repeat-rewards"
 // ── Anti-Farming Engine ────────────────────────────────────────────────────────
 // Enforces three NP integrity rules:
 //   1. 3-Repeat Cap    — a question that a user has answered correctly ≥3 times
@@ -184,6 +185,18 @@ export async function calculateSessionNP(
     })
   }
 
+  const repeatCounts = new Map<string, number>()
+  if (hasRepeatReduction(config.repeatReward) && sessionData.length) {
+    const { rows } = await client.query<{ question_id: string; correct_count: number }>(
+      `SELECT question_id, correct_count FROM mednexus_user_question_progress
+       WHERE user_id=$1 AND season_id=$2 AND reward_scope=$3 AND question_id=ANY($4::text[])`,
+      [userId, seasonId, rewardScope, sessionData.map(question => question.questionId)],
+    )
+    for (const row of rows) repeatCounts.set(row.question_id, row.correct_count)
+  }
+  const multiplierFor = (question: SessionQuestionInput) => question.isCorrect
+    ? repeatRewardMultiplier(repeatCounts.get(question.questionId) ?? 0, config.repeatReward) : 1
+
   // Always track correct-count increments (both modes, no NP implied)
   const correctIncrements       = new Map<string, { discipline: string; delta: number }>()
   const disciplineNPThisSession = new Map<string, number>()
@@ -261,9 +274,10 @@ export async function calculateSessionNP(
     const accuracyRule = [...ECONOMY_CONFIG.examRewards.accuracyMultipliers]
       .reverse().find((rule) => accuracy >= rule.minimumAccuracy)!
     for (const question of sessionData) {
-      perQuestion.push({ questionId: question.questionId, awardedNP: 0, rewardMultiplier: 1, suppressedReason: null })
+      perQuestion.push({ questionId: question.questionId, awardedNP: 0, rewardMultiplier: multiplierFor(question), suppressedReason: null })
     }
-    const baseReward = correct * (config.examCorrectNP ?? 1) + (total - correct) * (config.examIncorrectNP ?? 1)
+    const baseReward = sessionData.reduce((sum, question) => sum + (question.isCorrect
+      ? Math.floor((config.examCorrectNP ?? 1) * multiplierFor(question)) : (config.examIncorrectNP ?? 1)), 0)
     const calculatedReward = Math.round(baseReward * (accuracyRule?.multiplier ?? 1))
     const disc = keys[0]?.discipline ?? examMeta?.primaryDiscipline ?? ""
     totalNP = calculatedReward
@@ -289,13 +303,16 @@ export async function calculateSessionNP(
         ? [...config.questionRewards.trialTutor.streakThresholds].reverse()
             .find(rule => (q.currentStreak ?? 0) >= rule.minimum)?.bonus ?? 0
         : 0
-      const questionNP = q.isCorrect
+      const multiplier = multiplierFor(q)
+      const baseNP = q.isCorrect
         ? isSoloGame ? config.gameRewards.solo.correctAnswer : config.questionRewards.trialTutor.correct
         : isSoloGame ? 0 : config.trialIncorrectNP ?? 0
+      const questionNP = Math.floor(baseNP * multiplier)
+      const awardedStreakNP = Math.floor(streakBonus * multiplier)
       rewardComponents.questions += questionNP
-      rewardComponents.streaks += streakBonus
-      disciplineNPThisSession.set(q.discipline, (disciplineNPThisSession.get(q.discipline) ?? 0) + questionNP + streakBonus)
-      perQuestion.push({ questionId: q.questionId, awardedNP: questionNP + streakBonus, rewardMultiplier: 1, suppressedReason: null })
+      rewardComponents.streaks += awardedStreakNP
+      disciplineNPThisSession.set(q.discipline, (disciplineNPThisSession.get(q.discipline) ?? 0) + questionNP + awardedStreakNP)
+      perQuestion.push({ questionId: q.questionId, awardedNP: questionNP + awardedStreakNP, rewardMultiplier: multiplier, suppressedReason: multiplier === 0 ? "repeat_cap" : null })
     }
 
     const answeredCount = sessionData.length
