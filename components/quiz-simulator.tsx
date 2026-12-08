@@ -10,7 +10,7 @@ import { RichText } from "@/components/rich-text"
 import { useErrorFeedback } from "@/hooks/use-error-feedback"
 import { useStreakEngine } from "@/hooks/use-streak-engine"
 import { StreakCheer } from "@/components/streak-cheer"
-import { Flame, Target, Trophy } from "lucide-react"
+import { previewTrialAnswerRewards, type TrialRewardBudget } from "@/lib/trial-reward-feedback"
 import {
   XIcon,
   FlagIcon,
@@ -52,12 +52,32 @@ interface QuizSimulatorProps {
 
 const SWIPE_HINT_STORAGE_KEY = "mednexus-quiz-swipe-hint:v1"
 
+function TrialRewardPopup({ np, xp }: { np: number; xp: number }) {
+  const [visible, setVisible] = useState(true)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(false), 900)
+    return () => window.clearTimeout(timer)
+  }, [])
+  if (!visible || (!np && !xp)) return null
+  return (
+    <div role="status" className="np-float-toast pointer-events-none fixed left-1/2 top-24 z-[150] -translate-x-1/2 rounded-full border border-border bg-card px-4 py-1.5 text-sm font-semibold shadow-lg motion-reduce:animate-none">
+      <span className="sr-only">Estimated reward</span>
+      {np > 0 && <span className="text-emerald-700 dark:text-emerald-300">+{np} NP</span>}
+      {np > 0 && xp > 0 && <span aria-hidden="true" className="mx-2 text-muted-foreground">·</span>}
+      {xp > 0 && <span className="text-violet-700 dark:text-violet-300">+{xp} XP</span>}
+    </div>
+  )
+}
+
 export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled = false, session, onSessionChange, onExit, onComplete }: QuizSimulatorProps) {
   const { user, progress, toggleFlag, recordHistory } = useApp()
   const { submitGameResult, startScoredActivity } = useEconomy()
   const { triggerError, isShaking, isFlashing } = useErrorFeedback()
   // Dynamic Streak Engine — strictly Trial Mode + gamification opt-in. Dormant otherwise.
-  const streakEngine = useStreakEngine(questions.length, mode === "trial" && gamificationEnabled)
+  const gameTrial = mode === "trial" && gamificationEnabled
+  const streakEngine = useStreakEngine(questions.length, gameTrial)
+  const [rewardBudget, setRewardBudget] = useState<TrialRewardBudget | null>(null)
+  const [rewardQuestion, setRewardQuestion] = useState<string | null>(null)
 
   const [index, setIndex] = useState(session.currentQuestionIndex)
   const [answers, setAnswers] = useState<Record<string, string | string[] | null>>(session.answers)
@@ -201,6 +221,22 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   useEffect(() => {
     beginScoredSession()
   }, [beginScoredSession])
+
+  useEffect(() => {
+    if (!gameTrial || user?.role !== "user") return
+    const controller = new AbortController()
+    void scoredSessionPromiseRef.current?.then(async sessionId => {
+      if (!sessionId || controller.signal.aborted) return
+      const response = await fetch(`/api/economy/trial-feedback?sessionId=${encodeURIComponent(sessionId)}`, {
+        cache: "no-store", signal: controller.signal,
+      })
+      if (response.ok) {
+        const budget = await response.json() as TrialRewardBudget
+        if (!controller.signal.aborted) setRewardBudget(budget)
+      }
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [gameTrial, user?.uid, user?.role])
 
   // Trial Mode is intentionally untimed. Exam Mode derives its countdown from
   // the wall clock below, so backgrounded/closed time is never paused.
@@ -351,6 +387,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     if (gamificationEnabled) {
       if (!isCorrect) triggerError()
       streakEngine.recordAnswer(isCorrect)
+      setRewardQuestion(current.id)
     }
   }
 
@@ -382,6 +419,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       if (gamificationEnabled) {
         if (!correct) triggerError()
         streakEngine.recordAnswer(correct)
+        setRewardQuestion(current.id)
       }
     }
   }
@@ -414,12 +452,14 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     return isSataQ ? sataLocked.has(q.id) : answers[q.id] != null
   }).length
 
-  const gameTrial = mode === "trial" && gamificationEnabled
-  const progressFraction = answeredCount / questions.length
-  const milestoneTier = progressFraction >= 0.75 ? 3 : progressFraction >= 0.5 ? 2 : progressFraction >= 0.25 ? 1 : 0
-  const correctSoFar = gameTrial
-    ? questions.filter(question => isAnswerCorrect(answers[question.id] ?? null, question.correctAnswer ?? null)).length
-    : 0
+  const answerReward = gameTrial && rewardQuestion && rewardBudget?.date === new Date().toISOString().slice(0, 10)
+    ? previewTrialAnswerRewards(rewardBudget, questions.flatMap(question => {
+        const answer = answers[question.id]
+        return answer == null || question.correctAnswer == null ? [] : [{
+          id: question.id, discipline: question.subject, correct: isAnswerCorrect(answer, question.correctAnswer),
+        }]
+      }), rewardQuestion)
+    : undefined
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-background md:relative md:inset-auto md:z-auto md:h-full">
@@ -430,15 +470,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       {/* Dynamic Streak Engine cheer — Trial Mode + gamification only, dormant otherwise */}
       <StreakCheer event={streakEngine.cheerEvent} onDone={streakEngine.clearCheer} />
 
-      {gameTrial && (
-        <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-b border-primary/15 bg-primary/5 px-3 py-2 text-xs font-semibold sm:gap-x-6">
-          <span className="inline-flex items-center gap-1.5"><Target size={14} className="text-primary" aria-hidden="true" />{correctSoFar} correct</span>
-          <span className="inline-flex items-center gap-1.5"><Flame size={14} className="text-amber-600 dark:text-amber-400" aria-hidden="true" />{streakEngine.streak} streak</span>
-          <span className="inline-flex items-center gap-1.5"><Trophy size={14} className="text-primary" aria-hidden="true" />Best {streakEngine.bestStreak}</span>
-          {milestoneTier > 0 && <MilestoneTag key={milestoneTier} tier={milestoneTier as 1 | 2 | 3} />}
-          {user?.role === "user" && <span className="text-muted-foreground">NP and XP verified on submit</span>}
-        </div>
-      )}
+      {answerReward && <TrialRewardPopup key={answerReward.id} np={answerReward.np} xp={answerReward.xp} />}
 
       {/* ── Mobile focus-mode top bar (hidden on md+) ── */}
       <header className="flex shrink-0 flex-col border-b border-border bg-card md:hidden">
@@ -722,9 +754,11 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
                   )}
                 </div>
                 <div className="flex flex-col gap-4 bg-card p-4 sm:p-5">
-                  <ExplanationBlock title="Learning Objective" body={current.explanation?.objective ?? ""} />
-                  <ExplanationBlock title="Why It's Correct" body={current.explanation?.details ?? ""} />
-                  <ExplanationBlock title="Distractor Reasoning" body={current.explanation?.incorrectReasoning ?? ""} />
+                  <div>
+                    <h4 className="mb-1 text-sm font-semibold text-foreground">Explanation</h4>
+                    {current.explanation?.details ? <RichText content={current.explanation.details} /> :
+                      <p className="text-sm text-muted-foreground">An explanation is not available for this question.</p>}
+                  </div>
                   <QuestionMediaGallery items={(current.media ?? []).filter((asset) => asset.placement === "explanation")} />
                 </div>
               </div>
@@ -933,65 +967,8 @@ function ToolButton({ label, onClick, children }: { label: string; onClick: () =
   )
 }
 
-function ExplanationBlock({ title, body }: { title: string; body: string }) {
-  return (
-    <div>
-      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-primary">{title}</h4>
-      <p className="text-sm leading-relaxed text-foreground text-pretty">{body}</p>
-    </div>
-  )
-}
-
 function formatTime(s: number) {
   const m = Math.floor(s / 60)
   const sec = s % 60
   return `${m}:${sec.toString().padStart(2, "0")}`
-}
-
-// ── Milestone Tag (Task 5) ────────────────────────────────────────────────────
-// Displays the highest earned session milestone in the quiz header.
-// Percentage thresholds: 25% → tier 1, 50% → tier 2, 75% → tier 3.
-// The `key` prop on the mount site is set to `milestoneTier` so React remounts
-// the element (re-triggering the CSS animation) each time a new tier is earned.
-
-const MILESTONE_DATA: Record<1 | 2 | 3, { label: string; emoji: string; pill: string; dot: string }> = {
-  1: {
-    label: "Warming Up",
-    emoji: "🏃",
-    pill: "border-sky-400/40 bg-sky-400/10 text-sky-600 dark:text-sky-400",
-    dot:  "bg-sky-400",
-  },
-  2: {
-    label: "In the Zone",
-    emoji: "🧠",
-    pill: "border-violet-400/40 bg-violet-400/10 text-violet-600 dark:text-violet-400",
-    dot:  "bg-violet-400",
-  },
-  3: {
-    label: "Heavyweight",
-    emoji: "🦍",
-    pill: "border-amber-400/40 bg-amber-400/10 text-amber-600 dark:text-amber-400",
-    dot:  "bg-amber-400",
-  },
-}
-
-function MilestoneTag({ tier }: { tier: 1 | 2 | 3 }) {
-  const d = MILESTONE_DATA[tier]
-  return (
-    <span
-      className={`animate-milestone-tag-in inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 ${d.pill}`}
-      title={`Session milestone: ${d.label} ${d.emoji}`}
-    >
-      {/* Pulsing dot — accent for the current tier colour */}
-      <span className={`relative flex h-1.5 w-1.5 shrink-0 rounded-full ${d.dot}`}>
-        <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${d.dot} opacity-60`} />
-      </span>
-      {/* Full label on sm+, emoji-only on xs */}
-      <span className="hidden text-[10px] font-bold uppercase tracking-wide sm:inline">
-        {d.label}
-      </span>
-      <span className="text-[11px] sm:hidden">{d.emoji}</span>
-      <span className="hidden text-[10px] sm:inline">{d.emoji}</span>
-    </span>
-  )
 }
