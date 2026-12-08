@@ -49,6 +49,7 @@ import { TheoryVault } from "@/components/theory-vault"
 import { TutorialProvider } from "@/components/onboarding"
 import { abortTheoryDashboardPreload, getRecentTheoryDashboard, preloadTheoryDashboard } from "@/lib/theory-dashboard-client"
 import { clearPersistedTheoryQuestion } from "@/lib/theory-navigation"
+import { academicOfflineOwner, loadTrialQuestionSnapshot, saveTrialQuestionSnapshot } from "@/lib/offline-storage"
 import { checkpointQuizSession, clearQuizSession, createQuizSession, loadQuizSession, restoreQuizSession, saveQuizSession, type QuizSession } from "@/lib/quiz-session"
 
 interface PendingQuiz {
@@ -489,6 +490,7 @@ export function MedNexusApp() {
   const [savingQuiz, setSavingQuiz] = useState(false)
   const [discardQuizOpen, setDiscardQuizOpen] = useState(false)
   const [offlineBlocked, setOfflineBlocked] = useState(false)
+  const [quizRestoreRetry, setQuizRestoreRetry] = useState(0)
   const [modulesInitialModule, setModulesInitialModule] = useState<string | null>(null)
   const [lastResult, setLastResult] = useState<{
     result: BlockResult
@@ -559,11 +561,18 @@ export function MedNexusApp() {
     setQuizRestoreError("")
     const restore = async () => {
       try {
-        const loaded = (resumeCandidate.cachedClassLevel === user?.classLevel ? cachedQuestions : undefined) ?? await loadQuestionsByIds(stored.questionIds, false, stored.setupModule, controller.signal)
+        const offlineOwner = academicOfflineOwner(stored.userId, user?.classLevel)
+        const localSnapshot = stored.mode === "trial" ? await loadTrialQuestionSnapshot(offlineOwner, stored.startedAt).catch(() => null) : null
+        controller.signal.throwIfAborted()
+        const loaded = (resumeCandidate.cachedClassLevel === user?.classLevel ? cachedQuestions : undefined)
+          ?? localSnapshot ?? await loadQuestionsByIds(stored.questionIds, false, stored.setupModule, controller.signal)
         if (controller.signal.aborted) return
         const restored = restoreQuizSession(stored, loaded)
         if (!restored) throw new Error("Saved questions unavailable")
         saveQuizSession(stored)
+        if (stored.mode === "trial" && !localSnapshot) {
+          void saveTrialQuestionSnapshot(offlineOwner, stored.startedAt, restored.questions).catch(() => {})
+        }
         setActiveQuiz({ ...resumeCandidate, questions: restored.questions })
         setResumeCandidate(null)
       } catch {
@@ -572,7 +581,14 @@ export function MedNexusApp() {
     }
     void restore()
     return () => controller.abort()
-  }, [screen, activeQuiz, resumeCandidate, user?.uid, user?.classLevel, loadQuestionsByIds])
+  }, [screen, activeQuiz, resumeCandidate, user?.uid, user?.classLevel, loadQuestionsByIds, quizRestoreRetry])
+
+  useEffect(() => {
+    if (screen !== "quiz" || activeQuiz || !quizRestoreError || !resumeCandidate) return
+    const retry = () => setQuizRestoreRetry(value => value + 1)
+    window.addEventListener("online", retry)
+    return () => window.removeEventListener("online", retry)
+  }, [screen, activeQuiz, quizRestoreError, resumeCandidate])
 
   useEffect(() => {
     const restoreFromLocation = () => {
@@ -615,12 +631,16 @@ export function MedNexusApp() {
   const handleQuizSessionChange = useCallback((session: QuizSession) => {
     const current = activeQuizRef.current
     if (!current || current.session.startedAt !== session.startedAt || current.session.userId !== session.userId) return
-    const updated = { ...session, recordedQuestionIds: current.session.recordedQuestionIds ?? session.recordedQuestionIds, updatedAt: Date.now() }
+    const { session: updated, history } = checkpointQuizSession(
+      { ...session, recordedQuestionIds: current.session.recordedQuestionIds ?? session.recordedQuestionIds },
+      current.questions,
+    )
     activeQuizRef.current = { ...current, session: updated }
     saveQuizSession(updated)
-    saveActiveQuizSession(updated)
+    if (history.length) recordHistory(history, updated)
+    else saveActiveQuizSession(updated)
     setActiveQuiz(current => current ? { ...current, session: updated } : current)
-  }, [saveActiveQuizSession])
+  }, [recordHistory, saveActiveQuizSession])
 
   useEffect(() => {
     if (user?.role === "user" && user.status === "approved" && !requiresPasswordUpdate) {
@@ -728,7 +748,7 @@ export function MedNexusApp() {
     if (selectedStudyMode === "review") {
       const session: ReviewSession = { version: 1, userId: user.uid, module: pendingQuiz.moduleName,
         discipline: pendingQuiz.discipline, questionIds: selectedQuestions.map(q => q.id), currentIndex: 0,
-        viewedIds: [selectedQuestions[0].id], gamificationEnabled: false, updatedAt: Date.now() }
+        viewedIds: [selectedQuestions[0].id], gamificationEnabled: false, updatedAt: Date.now(), rewardId: crypto.randomUUID() }
       saveReviewSession(session)
       setInitialReview({ session, questions: selectedQuestions })
       setPendingQuiz(null)
@@ -748,6 +768,9 @@ export function MedNexusApp() {
       startedAt,
     })
     saveQuizSession(session)
+    if (session.mode === "trial") {
+      void saveTrialQuestionSnapshot(academicOfflineOwner(user.uid, user.classLevel), startedAt, selectedQuestions).catch(() => {})
+    }
     saveActiveQuizSession(session)
     setResumeCandidate(null)
     setActiveQuiz({
@@ -853,6 +876,7 @@ export function MedNexusApp() {
   if (safeScreen === "quiz" && !activeQuiz) {
     return <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
       <p role={quizRestoreError ? "alert" : "status"}>{quizRestoreError || "Restoring your attempt…"}</p>
+      {quizRestoreError && resumeCandidate && <button type="button" onClick={() => setQuizRestoreRetry(value => value + 1)} className="rounded-xl bg-primary px-4 py-3 text-primary-foreground">Retry saved attempt</button>}
       {quizRestoreError && <button type="button" onClick={() => handleScreenNavigation("dashboard")} className="rounded-xl bg-primary px-4 py-3 text-primary-foreground">Back to dashboard</button>}
     </div>
   }

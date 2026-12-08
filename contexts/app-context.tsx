@@ -13,7 +13,7 @@ import type { HistoryEntry, UserProgress, ExamScore } from "@/lib/types"
 import { updateSrsFromHistory } from "@/lib/srs"
 import type { ReviewSession } from "@/lib/review-session"
 import type { QuizSession } from "@/lib/quiz-session"
-import { applyPendingMutations, type SyncMutation } from "@/lib/progress-sync"
+import { countTrialAnswers, applyPendingMutations, type SyncMutation } from "@/lib/progress-sync"
 import { rememberIndexNumber } from "@/lib/auth-preferences"
 
 export type UserRole = "guest" | "user"
@@ -49,7 +49,7 @@ interface AppContextValue {
   signOutUser: () => void
   updateName: (name: string) => Promise<void>
   toggleFlag: (questionId: string) => void
-  recordHistory: (entries: HistoryEntry[]) => void
+  recordHistory: (entries: HistoryEntry[], checkpoint?: QuizSession) => void
   clearWeakAreas: (mode: "trial" | "exam") => void
   saveExamScore: (score: ExamScore) => void
   markNotificationsRead: () => void
@@ -314,7 +314,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return task
   }, [])
 
-  const scheduleSync = useCallback((name: string, mutation: SyncMutation) => {
+  const scheduleSync = useCallback((name: string, mutation: SyncMutation, delayMs = 1000) => {
     if (userRef.current?.role !== "user") return
     const queued = { ...mutation, mutationId: crypto.randomUUID() }
     // Navigation updates replace only an unsent session-only patch.
@@ -327,7 +327,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } else pendingMutations.current.push(queued)
     persistPendingMutations()
     if (syncTimer.current) clearTimeout(syncTimer.current)
-    syncTimer.current = setTimeout(() => void flushProgress(), 1000)
+    syncTimer.current = setTimeout(() => void flushProgress(), delayMs)
   }, [flushProgress])
 
   const mutateProgress = useCallback((update: (previous: UserProgress) => UserProgress) => {
@@ -375,7 +375,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (cancelled || userRef.current?.uid !== ownerId) return
         if (!remote) { setCloudEnabled(false); return }
         if (remote.unchanged) { setCloudEnabled(pendingMutations.current.length === 0); return }
-        if (!remote.progress) return
+        if (!remote.progress || remote.version < syncVersionRef.current) return
         snapshotVersionRef.current = remote.version
         syncVersionRef.current = remote.version
         const acknowledged = new Set((remote.progress as UserProgress & { _syncMutationIds?: string[] })._syncMutationIds ?? [])
@@ -806,13 +806,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
 
   const recordHistory = useCallback(
-    (entries: HistoryEntry[]) => {
+    (entries: HistoryEntry[], checkpoint?: QuizSession) => {
       if (entries.length === 0) return
       mutateProgress((prev) => {
+        const recorded = new Set(prev.history.map(entry => entry.id))
+        entries = entries.filter(entry => !recorded.has(entry.id))
+        if (!entries.length) return prev
         const answered = entries.filter((e) => e.selectedOption !== null)
-        const correct = entries.filter((e) => e.isCorrect).length
+        const correct = answered.filter((e) => e.isCorrect).length
+        const trial = countTrialAnswers(entries)
+        const trialStats = prev.trialStats ? { answered: prev.trialStats.answered + trial.answered, correct: prev.trialStats.correct + trial.correct } : undefined
         const next: UserProgress = {
           ...prev,
+          ...(checkpoint ? { savedQuizSession: checkpoint } : {}),
+          trialStats,
           totalAnswered: prev.totalAnswered + answered.length,
           totalCorrect: prev.totalCorrect + correct,
           streak: nextStreak(prev),
@@ -822,10 +829,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         const u = userRef.current
         if (u) { saveLocal(u.uid, next); scheduleSync(u.name, {
-          patch: { streak: next.streak, lastStudyDate: next.lastStudyDate, srsData: next.srsData },
+          patch: { streak: next.streak, lastStudyDate: next.lastStudyDate, srsData: next.srsData, ...(checkpoint ? { savedQuizSession: checkpoint } : {}) },
           increments: { totalAnswered: answered.length, totalCorrect: correct },
           events: { history: entries },
-        }) }
+        }, checkpoint ? 10_000 : undefined) }
         return next
       })
     },

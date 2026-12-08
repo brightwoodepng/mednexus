@@ -1,25 +1,25 @@
 import { readFile } from "node:fs/promises"
 import { describe, expect, it } from "vitest"
-import { ECONOMY_CONFIG } from "@/lib/economy-config"
 
-describe("global repeatable NP ceiling", () => {
-  it("is configured at 1,500 NP and enforced under a per-user/date lock", async () => {
+describe("uncapped NP credits", () => {
+  it("credits the full award and preserves ledger idempotency", async () => {
     const ledger = await readFile("lib/np-ledger.ts", "utf8")
-    expect(ECONOMY_CONFIG.repeatableDailyCeiling).toBe(1_500)
-    expect(ledger).toContain("pg_advisory_xact_lock")
+    expect(ledger).toContain("const amount = requestedAmount")
+    expect(ledger).toContain("ON CONFLICT (user_id, source, source_id) DO NOTHING")
     expect(ledger).toContain("suppressedAmount")
     expect(ledger).toContain('ceilingPolicy: repeatable ? "repeatable_mcq" : "exempt"')
   })
 
-  it("documents rank bonuses as exempt and exposes all requested report measures", async () => {
+  it("retains reporting without a cap-hits metric", async () => {
     const [ledger, report] = await Promise.all([
       readFile("lib/np-ledger.ts", "utf8"),
       readFile("lib/economy-report.ts", "utf8"),
     ])
-    expect(ledger).toContain("Rank bonuses are deliberately exempt")
+    expect(ledger).toContain("dailyCeiling: null")
+    expect(report).not.toContain("usersHittingCaps")
     for (const metric of [
       "npCreatedPerSource", "npSpentPerStoreCategory", "dailyRepeatableEarnings",
-      "usersHittingCaps", "outstandingWalletSupply", "topRepeatedQuestions",
+      "outstandingWalletSupply", "topRepeatedQuestions",
       "topSessions", "bountyCompletionRates",
     ]) expect(report).toContain(metric)
   })

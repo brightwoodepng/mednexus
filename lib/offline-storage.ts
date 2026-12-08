@@ -100,6 +100,24 @@ export async function deleteOfflinePack(id: string) {
   db.close()
 }
 
+/** Keep one resumable Trial question set per account and academic level. */
+export async function saveTrialQuestionSnapshot(ownerId: string, startedAt: number, questions: Question[]) {
+  const db = await openOfflineDb()
+  try {
+    await requestResult(db.transaction(THEORY, "readwrite").objectStore(THEORY).put({
+      id: `trial-attempt:${ownerId}`, startedAt, questions,
+    }))
+  } finally { db.close() }
+}
+
+export async function loadTrialQuestionSnapshot(ownerId: string, startedAt: number): Promise<Question[] | null> {
+  const db = await openOfflineDb()
+  try {
+    const snapshot = await requestResult(db.transaction(THEORY).objectStore(THEORY).get(`trial-attempt:${ownerId}`))
+    return snapshot?.startedAt === startedAt && Array.isArray(snapshot.questions) ? snapshot.questions : null
+  } finally { db.close() }
+}
+
 export async function downloadTheorySet(ownerId: string, setId: string, title?: string) {
   const setUrl = `/api/theory?mode=set&id=${encodeURIComponent(setId)}`
   const set = await offlineTheoryFetch<{ setLabel?: string; name?: string; questions?: Array<{ id: string }> }>(setUrl)

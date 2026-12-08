@@ -74,7 +74,7 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
     if (questions.length > 5000) { setError("Choose up to 5,000 questions per review."); setPending(null); return }
     const session: ReviewSession = { version: 1, userId: user.uid, module: pending.module,
       discipline: pending.discipline, questionIds: questions.map(q => q.id), currentIndex: 0,
-      viewedIds: [questions[0].id], gamificationEnabled: false, updatedAt: Date.now() }
+      viewedIds: [questions[0].id], gamificationEnabled: false, updatedAt: Date.now(), rewardId: crypto.randomUUID() }
     saveReviewSession(session); setActive({ session, questions }); setPending(null)
     setExplanationOpen(true); setNavigator(window.matchMedia("(min-width: 1024px)").matches)
   }
@@ -100,7 +100,7 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
       const byId = new Map(questions.map(q => [q.id, q]))
       const ordered = saved.questionIds.map(id => byId.get(id))
       if (ordered.some(q => !q)) throw new Error("Some saved questions are unavailable. Your progress is still saved; retry when they are available.")
-      const session = visitReviewQuestion(saved, saved.currentIndex)
+      const session = visitReviewQuestion({ ...saved, rewardId: saved.rewardId ?? crypto.randomUUID() }, saved.currentIndex)
       saveReviewSession(session); setActive({ session, questions: ordered as Question[] })
       setExplanationOpen(true); setNavigator(window.matchMedia("(min-width: 1024px)").matches)
     } catch (e) { if (owner.current === uid) setError(e instanceof Error ? e.message : "Could not resume review.") }
@@ -118,11 +118,27 @@ export function ReviewWorkspace({ onExit, initialReview, onInitialReviewLoaded, 
     if (!active || busy) return
     const uid = user?.uid
     setBusy(true)
+    let award: { np: number; xp: number } | null = null
+    if (finish && user?.role === "user" && active.session.rewardId) {
+      const checkpointSaved = await flushProgress()
+      if (checkpointSaved) {
+        try {
+          const response = await fetch("/api/economy/review-reward", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ rewardId: active.session.rewardId }),
+          })
+          if (response.ok) award = await response.json()
+        } catch { /* A review can still be completed locally. */ }
+      }
+    }
+    if (owner.current !== uid) return
     saveReviewSession(finish || discard ? null : active.session)
     const synced = await flushProgress()
     if (owner.current !== uid) return
     setBusy(false); setActive(null); setNavigator(false); setExitOpen(false)
-    if (finish) setNotice("Review complete!")
+    if (finish) setNotice(award && (award.np || award.xp)
+      ? `Review complete. +${award.np} NP · +${award.xp} XP`
+      : "Review complete!")
     else if (user?.role === "user" && !synced) {
       window.alert(discard ? "Discarded on this device. Account sync will retry when connected." : "Saved on this device. Account sync will retry when connected.")
       onExit()

@@ -413,42 +413,43 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                   }}>
                     <span className="block font-bold">{preset.name}</span>
                     <span className="block text-xs text-muted-foreground">{rates.npPerCorrect} NP and {rates.xpPerCorrect} XP per correct Trial answer</span>
-                    <span className="block text-xs text-muted-foreground">{rates.answers} correct answers for {rates.price} NP before caps and bonuses</span>
+                    <span className="block text-xs text-muted-foreground">{rates.answers} correct answers for {rates.price} NP before bonuses</span>
                   </button>;
                 })}
               </div>
             </section>
           )}
-          <div className="space-y-5">
-            <FriendlyRuleGroups
-              title="Nexus Points (NP)"
-              description="Control spendable points, caps, streaks, games and bounties."
-              value={npConfig}
-              set={(next) => {
-                setNPConfig(next);
-                setConfigPreview([]);
-                setConfigConfirmation("");
-              }}
-              omit={[
-                "store",
-                "weeklyGoals",
-                "modeIds",
-                "economyVersion",
-                "timezone",
-              ]}
-            />
-            <FriendlyRuleGroups
-              title="Experience Points (XP)"
-              description="Control progression rewards, clinical ranks and rank-up NP."
-              value={xpConfig}
-              set={(next) => {
-                setXPConfig(next);
-                setConfigPreview([]);
-                setConfigConfirmation("");
-              }}
-              omit={["weeklyGoal", "version"]}
-            />
-          </div>
+          <section className={card}>
+            <h2 className="font-bold">Rewards by activity</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Set NP and XP for each activity. Awards follow these rates without daily caps or repeat reductions.</p>
+            <div className="mt-4 space-y-3">
+              {activityRules.map(({ label, np, xp }, index) => (
+                <details key={label} open={index === 0} className="rounded-xl border bg-background">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-bold">{label}</summary>
+                  <div className="grid gap-4 border-t p-4 md:grid-cols-2">
+                    {([
+                      { currency: "NP", paths: np, config: npConfig, setConfig: setNPConfig },
+                      { currency: "XP", paths: xp, config: xpConfig, setConfig: setXPConfig },
+                    ] as const).map(({ currency, paths, config, setConfig }) => (
+                      <div key={currency} className="space-y-3">
+                        <h3 className="text-sm font-semibold">{currency}</h3>
+                        {paths.map(([name, path]) => (
+                          <div key={path}>
+                            <p className="mb-1 text-xs font-medium text-muted-foreground">{name}</p>
+                            <ConfigFields path={`${label}.${currency}.${path}`} value={getRuleValue(config, path)} set={(value) => {
+                              setConfig(updateRuleValue(config, path.split("."), value));
+                              setConfigPreview([]);
+                              setConfigConfirmation("");
+                            }} />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ))}
+            </div>
+          </section>
           {canReset && (
             <section
               className={`${card} sticky bottom-3 border-primary/25 shadow-lg`}
@@ -459,7 +460,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                   <input
                     value={configReason}
                     onChange={(event) => setConfigReason(event.target.value)}
-                    placeholder="Example: Adjust the daily practice cap"
+                    placeholder="Example: Adjust Trial completion rewards"
                     className={`${control} mt-2 w-full`}
                   />
                 </label>
@@ -917,23 +918,24 @@ function RewardTable({
     </div>
   );
 }
-const ruleHelp: Record<string, string> = {
-  enabledEarningModes: "Turn NP earning on or off for each activity.",
-  dailyLogin: "Set the login reward and streak milestones.",
-  questionRewards: "Set Trial and Tutor rewards and their daily cap.",
-  examRewards: "Set exam completion, accuracy and discipline rewards.",
-  gameRewards: "Set solo, Group Study and multiplayer rewards.",
-  familyDailyCaps: "Limit how much NP each activity family can earn per day.",
-  repeatableDailyCeiling:
-    "Set the maximum repeatable NP a learner can earn daily.",
-  bounties: "Set each daily bounty target and NP reward.",
-  antiFarming: "Control repeat rewards and activity safety limits.",
-  solo: "Set XP for solo games.",
-  multiplayer: "Set XP for multiplayer games.",
-  groupStudy: "Set XP for Group Study.",
-  clinicalRanks: "Set XP thresholds and rank-up NP rewards.",
-  bounty: "Set the XP awarded for each bounty.",
-};
+const activityRules: Array<{ label: string; np: Array<[string, string]>; xp: Array<[string, string]> }> = [
+  { label: "Trial and Tutor", np: [["Correct answer and bonuses", "questionRewards.trialTutor"], ["Incorrect answer", "trialIncorrectNP"], ["Enable rewards", "enabledEarningModes.mcq_trial_tutor"]], xp: [["Answer, streak and completion rewards", "trial"]] },
+  { label: "Exam", np: [["Correct answer", "examCorrectNP"], ["Incorrect answer", "examIncorrectNP"], ["Accuracy multipliers", "examRewards.accuracyMultipliers"], ["Enable rewards", "enabledEarningModes.mcq_exam"]], xp: [["Answer, completion and accuracy rewards", "exam"]] },
+  { label: "Review", np: [["Per finished review", "reviewCompletionNP"]], xp: [["Per finished review", "reviewCompletionXP"]] },
+  { label: "Solo Games", np: [["Game rewards", "gameRewards.solo"], ["Enable rewards", "enabledEarningModes.mcq_solo_game"]], xp: [["Game rewards", "solo"]] },
+  { label: "Multiplayer", np: [["Match rewards", "gameRewards.multiplayer"], ["Enable rewards", "enabledEarningModes.mcq_multiplayer_game"]], xp: [["Match rewards", "multiplayer"]] },
+  { label: "Group Study", np: [["Group Study rewards", "gameRewards.groupStudy"]], xp: [["Group Study rewards", "groupStudy"]] },
+  { label: "Daily login and bounties", np: [["Login", "dailyLogin"], ["Bounties", "bounties"], ["Enable login rewards", "enabledEarningModes.daily_login"], ["Enable bounties", "enabledEarningModes.mcq_bounty"]], xp: [["Login", "dailyLogin"], ["Bounties", "bounty"]] },
+  { label: "Clinical ranks", np: [], xp: [["XP thresholds and rank-up NP", "clinicalRanks"]] },
+];
+const removedRewardFields = new Set(["dailyCap", "minimumAnswers", "minimumPlayers", "suddenDeathMinimumAnswers"]);
+function getRuleValue(config: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], config);
+}
+function updateRuleValue(config: Record<string, unknown>, [key, ...rest]: string[], value: unknown): Record<string, unknown> {
+  return { ...config, [key]: rest.length ? updateRuleValue(config[key] as Record<string, unknown>, rest, value) : value };
+}
+
 const fixedRuleKeys = new Set(["id", "type", "mode", "name"]);
 function labelFor(key: string) {
   return key
@@ -954,60 +956,6 @@ function displayValue(value: unknown) {
   if (typeof value === "boolean") return value ? "Enabled" : "Disabled";
   if (value === null) return "None";
   return String(value);
-}
-function FriendlyRuleGroups({
-  title,
-  description,
-  value,
-  set,
-  omit,
-}: {
-  title: string;
-  description: string;
-  value: Record<string, unknown>;
-  set: (value: Record<string, unknown>) => void;
-  omit: string[];
-}) {
-  return (
-    <section className={card}>
-      <h2 className="text-lg font-bold">{title}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-      <div className="mt-5 grid gap-3 lg:grid-cols-2">
-        {Object.entries(value)
-          .filter(([key]) => !omit.includes(key))
-          .map(([key, item], index) => (
-            <details
-              key={key}
-              open={index === 0}
-              className="rounded-xl border bg-background"
-            >
-              <summary className="cursor-pointer list-none p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <b className="text-sm">{labelFor(key)}</b>
-                    <p className="mt-0.5 text-xs font-normal text-muted-foreground">
-                      {ruleHelp[key] ??
-                        "Adjust the values used for future economy activity."}
-                    </p>
-                  </div>
-                  <Settings2
-                    size={16}
-                    className="shrink-0 text-muted-foreground"
-                  />
-                </div>
-              </summary>
-              <div className="border-t p-4">
-                <ConfigFields
-                  value={item}
-                  path={key}
-                  set={(next) => set({ ...value, [key]: next })}
-                />
-              </div>
-            </details>
-          ))}
-      </div>
-    </section>
-  );
 }
 function ConfigFields({
   value,
@@ -1105,7 +1053,7 @@ function ConfigFields({
   if (value && typeof value === "object")
     return (
       <div className="grid gap-3 sm:grid-cols-2">
-        {Object.entries(value).map(([key, item]) => (
+        {Object.entries(value).filter(([key]) => !removedRewardFields.has(key)).map(([key, item]) => (
           <label
             key={key}
             className={

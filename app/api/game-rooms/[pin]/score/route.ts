@@ -25,7 +25,6 @@ import {
 } from "@/lib/economy"
 import {
   applyNPCredits,
-  dailyRewardRemaining,
   recordDailyActivity,
   type NPCredit,
 } from "@/lib/np-ledger"
@@ -226,53 +225,19 @@ export async function POST(
       const memberSet = eligiblePlayers.map(p => p.id).sort().join(":")
       const playerRank = [...eligiblePlayers].sort((a, b) => b.score - a.score)
         .findIndex(p => p.id === playerId) + 1
-      const meaningfulParticipants = eligiblePlayers.filter((player) => {
-        const validQuestions = new Set((room.answer_history?.[player.id] ?? [])
-          .map(entry => entry.qi)
-          .filter(qi => Number.isInteger(qi) && room.answer_key[qi]))
-        return validQuestions.size >= economyConfig.gameRewards.multiplayer.minimumAnswers
-      })
-      const meaningfulMatch = room.answer_key.length >= economyConfig.gameRewards.multiplayer.minimumAnswers
-        && meaningfulParticipants.length >= economyConfig.gameRewards.multiplayer.minimumPlayers
-        && playerRank > 0
-        && total >= economyConfig.gameRewards.multiplayer.minimumAnswers
-      if (!meaningfulMatch) {
+      if (playerRank <= 0 || total <= 0) {
         await client.query("ROLLBACK")
-        return NextResponse.json({ error: "Match does not meet the reward eligibility policy" }, { status: 422 })
-      }
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`multiplayer-members:${memberSet}:${TODAY_DATE()}`])
-      const priorMemberMatch = await client.query(
-        `SELECT 1 FROM mednexus_np_transactions
-         WHERE season_id = $1
-           AND source = ANY(ARRAY['game_completion', 'multiplayer_reward']) AND metadata->>'memberSet' = $2
-           AND source_id NOT LIKE $3
-           AND created_at >= $4::date AND created_at < $4::date + INTERVAL '1 day'
-         LIMIT 1`,
-        [season.id, memberSet, `${pin}:%`, TODAY_DATE()],
-      )
-      if (priorMemberMatch.rowCount) {
-        await client.query("ROLLBACK")
-        return NextResponse.json({ error: "This member set has already earned from a match today" }, { status: 422 })
+        return NextResponse.json({ error: "No completed match answers to score" }, { status: 422 })
       }
 
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:activity-integrity:${playerId}`])
-      const repeatProgress = correctQuestions.length > 0 ? await client.query<{ question_id: string; correct_count: number }>(
-        `SELECT question_id,correct_count FROM mednexus_user_question_progress
-         WHERE season_id=$1 AND user_id=$2 AND reward_scope='multiplayer' AND question_id=ANY($3::text[]) FOR UPDATE`,
-        [season.id, playerId, correctQuestions.map(question => question.id)],
-      ) : { rows: [] }
-      const correctCounts = new Map(repeatProgress.rows.map(row => [row.question_id, Number(row.correct_count)]))
       const questionCredits: NPCredit[] = []
       let multiplayerQuestionNP = 0
       let multiplayerCorrectXP = 0
       for (const question of correctQuestions) {
-        const previousCorrect = correctCounts.get(question.id) ?? 0
-        const multiplier = economyConfig.antiFarming.repeatRewardMultipliers[previousCorrect] ?? 0
-        const amount = Math.floor(economyConfig.gameRewards.multiplayer.correctAnswer * multiplier)
+        const amount = economyConfig.gameRewards.multiplayer.correctAnswer
         if (amount > 0) questionCredits.push({ source: "multiplayer_question", sourceId: `${pin}:${playerId}:${question.id}`, amount, metadata: { mode: room.mode, questionId: question.id, rewardScope: "multiplayer" } })
         multiplayerQuestionNP += amount
-        multiplayerCorrectXP += Math.floor(xpConfig.multiplayer.correct * multiplier)
-        correctCounts.set(question.id, previousCorrect + 1)
+        multiplayerCorrectXP += xpConfig.multiplayer.correct
         await client.query(
           `INSERT INTO mednexus_user_question_progress(season_id,user_id,question_id,reward_scope,correct_count,discipline)
            VALUES($1,$2,$3,'multiplayer',1,$4)
@@ -324,14 +289,6 @@ export async function POST(
         }
       }
 
-      let remaining = await dailyRewardRemaining(client, playerId, "multiplayer", season.id)
-      let multiplayerCapSuppressed = 0
-      for (const entry of credits) {
-        const requestedAmount = entry.amount
-        entry.amount = Math.min(requestedAmount, remaining)
-        multiplayerCapSuppressed += requestedAmount - entry.amount
-        remaining -= entry.amount
-      }
       const credit = await applyNPCredits(client, playerId, credits)
       await recordDailyActivity(client, playerId, total, correct)
 
@@ -407,7 +364,6 @@ export async function POST(
           ...credit.rankBreakdown,
           ...bountyCredit.rankBreakdown,
           ...xp.rankNPBreakdown,
-          ...(multiplayerCapSuppressed > 0 ? [{ label: "Daily multiplayer NP cap", amount: -multiplayerCapSuppressed }] : []),
         ],
         bountyUpdates,
         serverStats: { correct, total, accuracy, bestStreak },

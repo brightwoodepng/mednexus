@@ -66,12 +66,17 @@ export async function GET(req: NextRequest) {
         return jsonWithSize({ uid, name: versionRes.rows[0].name, version, unchanged: true }, "GET")
       }
       const [progressRes, historyRes, examRes] = await Promise.all([
-        pool.query("SELECT data FROM mednexus_progress WHERE uid = $1", [uid]),
+        pool.query(`SELECT data, (
+          SELECT jsonb_build_object('answered', COUNT(*), 'correct',
+            COUNT(*) FILTER (WHERE payload->>'isCorrect' = 'true'))
+          FROM mednexus_progress_history WHERE uid = $1 AND mode = 'trial'
+            AND payload->>'selectedOption' IS NOT NULL
+        ) AS trial_stats FROM mednexus_progress WHERE uid = $1`, [uid]),
         pool.query("SELECT payload FROM mednexus_progress_history WHERE uid = $1 ORDER BY occurred_at DESC, event_id DESC LIMIT $2", [uid, HISTORY_LIMIT]),
         pool.query("SELECT payload FROM mednexus_progress_exam_scores WHERE uid = $1 ORDER BY occurred_at DESC, event_id DESC LIMIT $2", [uid, EXAM_LIMIT]),
       ])
       return jsonWithSize({ uid, name: versionRes.rows[0].name, version, progress: {
-        ...(progressRes.rows[0]?.data ?? {}), history: historyRes.rows.map((row) => row.payload), examScores: examRes.rows.map((row) => row.payload),
+        ...(progressRes.rows[0]?.data ?? {}), trialStats: progressRes.rows[0]?.trial_stats, history: historyRes.rows.map((row) => row.payload), examScores: examRes.rows.map((row) => row.payload),
       }, limits: { history: HISTORY_LIMIT, examScores: EXAM_LIMIT } }, "GET")
     }
 

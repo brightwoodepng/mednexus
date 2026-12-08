@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 
 const query = vi.fn(async (sql: string) => {
   if (sql.includes("LEFT JOIN mednexus_progress")) return { rows: [{ name: "Learner", version: 7 }] }
-  if (sql.includes("SELECT data FROM mednexus_progress")) return { rows: [{ data: { streak: 3 } }] }
+  if (sql.includes("SELECT data, (")) return { rows: [{ data: { streak: 3 } }] }
   if (sql.includes("mednexus_progress_history")) return { rows: [{ payload: { id: "history-1" } }] }
   if (sql.includes("mednexus_progress_exam_scores")) return { rows: [{ payload: { id: "exam-1" } }] }
   throw new Error(`Unexpected query: ${sql}`)

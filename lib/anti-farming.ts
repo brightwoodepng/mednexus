@@ -70,8 +70,6 @@ export interface SessionNPResult {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const REPEAT_MULTIPLIERS = ECONOMY_CONFIG.antiFarming.repeatRewardMultipliers
-const DISCIPLINE_NP_LIMIT = ECONOMY_CONFIG.antiFarming.disciplineNPWindowLimit
 const FATIGUE_DAYS = ECONOMY_CONFIG.antiFarming.disciplineWindowDays
 
 export type QuestionRewardScope = "trial" | "exam" | "solo_game" | "group_study" | "multiplayer"
@@ -137,8 +135,6 @@ export async function calculateSessionNP(
       || (config.enabledEarningModes.mcq_solo_game && (config.modeIds.soloGames as readonly string[]).includes(mode))
   if (!enabled) throw new Error(`Economy rewards are disabled for mode: ${mode}`)
   const rewardScope:QuestionRewardScope=(config.modeIds.trialTutor as readonly string[]).includes(mode)?"trial":(config.modeIds.exam as readonly string[]).includes(mode)?"exam":"solo_game"
-  const REPEAT_MULTIPLIERS=config.antiFarming.repeatRewardMultipliers
-  const DISCIPLINE_NP_LIMIT=config.antiFarming.disciplineNPWindowLimit
 
   // Serialize the complete anti-farming read/modify/write cycle. Row locks are
   // insufficient here because a question or discipline progress row might not
@@ -148,9 +144,6 @@ export async function calculateSessionNP(
     "SELECT pg_advisory_xact_lock(hashtext($1))",
     [`mednexus:activity-integrity:${userId}`],
   )
-
-  const today   = todayStr()
-  const window7 = Array.from({length:config.antiFarming.disciplineWindowDays},(_,index)=>{const date=new Date();date.setDate(date.getDate()-index);return date.toISOString().slice(0,10)})
 
   // Reconstruct Trial/Tutor results from server-owned session data. Client
   // correctness and streak claims are deliberately ignored.
@@ -190,42 +183,6 @@ export async function calculateSessionNP(
       return [{ questionId: id, discipline: key.discipline, isCorrect: correct, currentStreak: streak }]
     })
   }
-
-  const questionIds = sessionData.map((q) => q.questionId)
-  const disciplines = [...new Set(sessionData.map((q) => q.discipline))]
-
-  // ── Load correct-counts for all questions in this session ─────────────────
-  const { rows: progressRows } = await client.query<{
-    question_id: string; correct_count: number
-  }>(
-    `SELECT question_id, correct_count
-       FROM mednexus_user_question_progress
-      WHERE user_id = $1 AND season_id = $2 AND question_id = ANY($3::text[]) AND reward_scope = $4`,
-    [userId, seasonId, questionIds, rewardScope],
-  )
-  const correctCountMap = new Map<string, number>(
-    progressRows.map((r) => [r.question_id, r.correct_count]),
-  )
-
-  // ── Load 7-day discipline NP totals ───────────────────────────────────────
-  const fatigueDiscs = mode === "exam" && examMeta?.primaryDiscipline
-    ? [examMeta.primaryDiscipline]
-    : disciplines
-
-  const { rows: fatigueRows } = await client.query<{
-    discipline: string; total: string
-  }>(
-    `SELECT discipline, COALESCE(SUM(np_earned), 0)::text AS total
-       FROM mednexus_discipline_np_log
-      WHERE user_id = $1 AND season_id = $2
-        AND discipline = ANY($3::text[])
-        AND earned_date = ANY($4::text[])
-      GROUP BY discipline`,
-    [userId, seasonId, fatigueDiscs, window7],
-  )
-  const disciplineRunningNP = new Map<string, number>(
-    fatigueRows.map((r) => [r.discipline, parseInt(r.total, 10)]),
-  )
 
   // Always track correct-count increments (both modes, no NP implied)
   const correctIncrements       = new Map<string, { discipline: string; delta: number }>()
@@ -280,10 +237,6 @@ export async function calculateSessionNP(
       && order.every((entry) => typeof entry?.questionId === "string" && plannedSet.has(entry.questionId)
         && Object.prototype.hasOwnProperty.call(answers, entry.questionId) && answers[entry.questionId] != null)
     if (!completeSnapshot) throw new Error("Exam server snapshot is incomplete or contains duplicate question IDs")
-    if (order.length < ECONOMY_CONFIG.examRewards.minimumAnswered) {
-      throw new Error(`At least ${ECONOMY_CONFIG.examRewards.minimumAnswered} submitted answers are required for an exam reward`)
-    }
-
     const keyById = new Map(keys.map((key) => [key.id, key]))
     sessionData = order.map(({ questionId }) => {
       const key = keyById.get(questionId)!
@@ -304,121 +257,45 @@ export async function calculateSessionNP(
     }
     const total = sessionData.length
     const correct = sessionData.filter((question) => question.isCorrect).length
-    const accuracy = correct * 100 / total
+    const accuracy = total ? correct * 100 / total : 0
     const accuracyRule = [...ECONOMY_CONFIG.examRewards.accuracyMultipliers]
       .reverse().find((rule) => accuracy >= rule.minimumAccuracy)!
-    let repeatSuppressedQuestions = 0
-    let weightedQuestionUnits = 0
     for (const question of sessionData) {
-      if (!question.isCorrect) {
-        weightedQuestionUnits += 1
-        perQuestion.push({ questionId: question.questionId, awardedNP: 0, rewardMultiplier: 1, suppressedReason: null })
-        continue
-      }
-      const previousCorrect = correctCountMap.get(question.questionId) ?? 0
-      const multiplier = REPEAT_MULTIPLIERS[previousCorrect] ?? 0
-      weightedQuestionUnits += multiplier
-      if (multiplier < 1) repeatSuppressedQuestions++
-      perQuestion.push({ questionId: question.questionId, awardedNP: 0, rewardMultiplier: multiplier, suppressedReason: multiplier <= 0 ? "repeat_cap" : null })
-      correctCountMap.set(question.questionId, previousCorrect + 1)
+      perQuestion.push({ questionId: question.questionId, awardedNP: 0, rewardMultiplier: 1, suppressedReason: null })
     }
-    const baseReward = Math.min(weightedQuestionUnits, ECONOMY_CONFIG.examRewards.baseCap)
-    // Rewards are non-negative, so Math.round documents and implements
-    // conventional half-up rounding (a .5 fractional NP rounds upward).
-    const calculatedReward = Math.round(baseReward * accuracyRule.multiplier)
+    const baseReward = correct * (config.examCorrectNP ?? 1) + (total - correct) * (config.examIncorrectNP ?? 1)
+    const calculatedReward = Math.round(baseReward * (accuracyRule?.multiplier ?? 1))
     const disc = keys[0]?.discipline ?? examMeta?.primaryDiscipline ?? ""
-    const authoritativeFatigue = disc
-      ? await client.query<{ total: string }>(
-          `SELECT COALESCE(SUM(np_earned), 0)::text AS total
-             FROM mednexus_discipline_np_log
-            WHERE user_id = $1 AND season_id = $2
-              AND discipline = $3 AND earned_date = ANY($4::text[])`,
-          [userId, seasonId, disc, window7],
-        )
-      : null
-    const runningNP = Number(authoritativeFatigue?.rows[0]?.total ?? 0)
-    let eligibleReward = calculatedReward
-    if (disc && runningNP >= DISCIPLINE_NP_LIMIT) {
-      fatiguedDisciplines.push(disc)
-      breakdown.push({ label: "⚡ Discipline Fatigue — exam bounty suppressed", amount: 0 })
-      eligibleReward = 0
-    }
-
-    // The advisory transaction lock serializes the cap read with the later
-    // exam_reward ledger insert performed by the caller in this transaction.
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`exam-cap:${userId}:${today}`])
-    const capResult = await client.query<{ total: string }>(
-      `SELECT COALESCE(SUM(amount), 0)::text AS total FROM mednexus_np_transactions
-        WHERE user_id = $1 AND season_id = $2 AND source = 'exam_reward'
-          AND created_at >= $3::date AND created_at < $3::date + INTERVAL '1 day'`,
-      [userId, seasonId, today],
-    )
-    const remaining = Math.max(0, ECONOMY_CONFIG.examRewards.dailyCap - Number(capResult.rows[0]?.total ?? 0))
-    totalNP = Math.min(eligibleReward, remaining)
-    const capSuppression = eligibleReward - totalNP
+    totalNP = calculatedReward
+    const capSuppression = 0
     if (disc && totalNP > 0) disciplineNPThisSession.set(disc, totalNP)
-    breakdown.push({ label: `📋 Exam Questions (${total} answered; base capped at ${ECONOMY_CONFIG.examRewards.baseCap})`, amount: baseReward })
-    if (repeatSuppressedQuestions > 0) breakdown.push({ label: `Exam repeat scaling (${repeatSuppressedQuestions} correct question${repeatSuppressedQuestions === 1 ? "" : "s"})`, amount: 0 })
-    breakdown.push({ label: `🎯 Accuracy Band (${accuracyRule.band}; ×${accuracyRule.multiplier})`, amount: calculatedReward - baseReward })
+    breakdown.push({ label: `📋 Exam Questions (${total} answered)`, amount: baseReward })
+    breakdown.push({ label: `🎯 Accuracy Band (${accuracyRule?.band ?? "Base"}; ×${accuracyRule?.multiplier ?? 1})`, amount: calculatedReward - baseReward })
     if (capSuppression > 0) breakdown.push({ label: "🚫 Daily Exam Cap Suppression", amount: -capSuppression })
     breakdown.push({ label: "💳 Final Exam Credit", amount: totalNP })
     examRewardBreakdown = {
       questionCount: total,
       baseReward,
-      accuracyBand: accuracyRule.band,
-      multiplier: accuracyRule.multiplier,
+      accuracyBand: accuracyRule?.band ?? "Base",
+      multiplier: accuracyRule?.multiplier ?? 1,
       capSuppression,
       finalCreditedAmount: totalNP,
     }
   } else {
     // ── Trial: per-question NP with streak bonus ──────────────────────────
     const isSoloGame = (ECONOMY_CONFIG.modeIds.soloGames as readonly string[]).includes(mode)
-    let repeatCappedCount = 0
-    let fatiguedCount     = 0
-
     for (const q of sessionData) {
-      if (!q.isCorrect) {
-        perQuestion.push({ questionId: q.questionId, awardedNP: 0, suppressedReason: null })
-        continue
-      }
-
-      const streak      = q.currentStreak ?? 0
-      const streakBonus = isSoloGame ? 0 : [...ECONOMY_CONFIG.questionRewards.trialTutor.streakThresholds]
-        .reverse().find((threshold) => streak >= threshold.minimum)?.bonus ?? 0
-      const correctCount = correctCountMap.get(q.questionId) ?? 0
-      const multiplier = REPEAT_MULTIPLIERS[correctCount] ?? 0
-      const correctReward = isSoloGame
-        ? ECONOMY_CONFIG.gameRewards.solo.correctAnswer
-        : ECONOMY_CONFIG.questionRewards.trialTutor.correct
-      const questionNP = Math.floor(correctReward * multiplier)
-      const streakNP = Math.floor(streakBonus * multiplier)
-      const baseNP = questionNP + streakNP
-
-      // Rule 1: configurable repeat-encounter schedule
-      if (multiplier <= 0) {
-        repeatCappedCount++
-        perQuestion.push({ questionId: q.questionId, awardedNP: 0, suppressedReason: "repeat_cap" })
-        continue
-      }
-
-      // Rule 2: Discipline fatigue
-      const runningNP = disciplineRunningNP.get(q.discipline) ?? 0
-      if (runningNP >= DISCIPLINE_NP_LIMIT) {
-        fatiguedCount++
-        if (!fatiguedDisciplines.includes(q.discipline)) fatiguedDisciplines.push(q.discipline)
-        perQuestion.push({ questionId: q.questionId, awardedNP: 0, suppressedReason: "discipline_fatigue" })
-        continue
-      }
-
-      // Approved
-      totalNP += baseNP
+      const streakBonus = q.isCorrect && !isSoloGame
+        ? [...config.questionRewards.trialTutor.streakThresholds].reverse()
+            .find(rule => (q.currentStreak ?? 0) >= rule.minimum)?.bonus ?? 0
+        : 0
+      const questionNP = q.isCorrect
+        ? isSoloGame ? config.gameRewards.solo.correctAnswer : config.questionRewards.trialTutor.correct
+        : isSoloGame ? 0 : config.trialIncorrectNP ?? 0
       rewardComponents.questions += questionNP
-      rewardComponents.streaks += streakNP
-      correctCountMap.set(q.questionId, correctCount + 1)
-      disciplineRunningNP.set(q.discipline, runningNP + baseNP)
-      disciplineNPThisSession.set(q.discipline, (disciplineNPThisSession.get(q.discipline) ?? 0) + baseNP)
-
-      perQuestion.push({ questionId: q.questionId, awardedNP: baseNP, suppressedReason: null })
+      rewardComponents.streaks += streakBonus
+      disciplineNPThisSession.set(q.discipline, (disciplineNPThisSession.get(q.discipline) ?? 0) + questionNP + streakBonus)
+      perQuestion.push({ questionId: q.questionId, awardedNP: questionNP + streakBonus, rewardMultiplier: 1, suppressedReason: null })
     }
 
     const answeredCount = sessionData.length
@@ -427,32 +304,15 @@ export async function calculateSessionNP(
         .filter(({ minimumAnswered }) => answeredCount >= minimumAnswered)
         .reduce((sum, threshold) => sum + threshold.bonus, 0)
 
-      // Trial/Tutor categories share their own economy-date cap. Solo rewards
-      // are capped with the other solo components by the payout route.
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`trial-tutor-cap:${userId}:${today}`])
-      const capRows = await client.query<{ total: string }>(
-        `SELECT COALESCE(SUM(amount), 0)::text AS total FROM mednexus_np_transactions
-          WHERE user_id = $1 AND season_id = $2 AND source = ANY($3::text[])
-            AND created_at >= $4::date AND created_at < $4::date + INTERVAL '1 day'`,
-        [userId, seasonId, ["trial_tutor_question", "trial_tutor_streak", "trial_tutor_completion"], today],
-      )
-      let remaining = Math.max(0, ECONOMY_CONFIG.questionRewards.trialTutor.dailyCap - Number(capRows.rows[0]?.total ?? 0))
-      for (const category of ["questions", "streaks", "completion"] as const) {
-        rewardComponents[category] = Math.min(rewardComponents[category], remaining)
-        remaining -= rewardComponents[category]
-      }
     }
     totalNP = rewardComponents.questions + rewardComponents.streaks + rewardComponents.completion
-    if (rewardComponents.questions) breakdown.push({ label: `📚 Correct Answers (${answeredCount} answered)`, amount: rewardComponents.questions })
+    if (rewardComponents.questions) breakdown.push({ label: `📚 Question rewards (${answeredCount} answered)`, amount: rewardComponents.questions })
     if (rewardComponents.streaks) breakdown.push({ label: "🔥 Streak Bonuses", amount: rewardComponents.streaks })
     if (rewardComponents.completion) breakdown.push({ label: `✅ Completion Bonuses (${answeredCount} answered)`, amount: rewardComponents.completion })
-    if (repeatCappedCount > 0) {
-      breakdown.push({ label: `🚫 Repeat Cap (${repeatCappedCount}q already mastered)`, amount: 0 })
-    }
-    if (fatiguedCount > 0) {
-      breakdown.push({ label: `⚡ Discipline Fatigue (${fatiguedCount}q over daily limit)`, amount: 0 })
-    }
+
   }
+
+  const today = todayStr()
 
   // ── Flush correct-count increments ────────────────────────────────────────
   for (const [qId, { discipline, delta }] of correctIncrements) {
@@ -702,63 +562,19 @@ export async function completeExamSession(
   )
 }
 
-/**
- * Scans for stale active exam sessions belonging to `userId` and marks them
- * `abandoned`.  For every unanswered question in each abandoned session, a row
- * is upserted into `mednexus_user_question_progress` WITHOUT incrementing
- * correct_count (i.e. the question registers as an incorrect attempt that
- * counts against the user's overall accuracy without awarding the repeat-cap
- * protection that a correct answer would give).
- *
- * "Stale" = started more than `staleMins` minutes ago and still `active`.
- * Default 480 minutes (8 h) is intentionally generous to avoid penalising
- * network disruptions; tighten it per deployment as needed.
- */
+/** Close stale timed sessions while leaving untimed practice recoverable. */
 export async function abandonStaleSessions(
-  userId:    string,
+  userId: string,
   staleMins: number = ECONOMY_CONFIG.antiFarming.abandonedExamMinutes,
 ): Promise<{ abandoned: number; penalisedQuestions: number }> {
   const season = await getActiveSeason(pool)
-  const { rows: staleSessions } = await pool.query<{
-    id: string
-    mode: string
-    question_ids: string[]
-    answered_ids: string[]
-  }>(
+  const result = await pool.query(
     `UPDATE mednexus_exam_sessions
         SET status = 'abandoned', season_id = COALESCE(season_id, $3), submitted_at = NOW()
-      WHERE user_id  = $1
-        AND COALESCE(season_id, $3) = $3
-        AND status   = 'active'
-        AND started_at < NOW() - ($2 || ' minutes')::INTERVAL
-      RETURNING id, mode, question_ids, answered_ids`,
+      WHERE user_id = $1 AND COALESCE(season_id, $3) = $3 AND status = 'active'
+        AND mode NOT IN ('trial', 'tutor')
+        AND started_at < NOW() - ($2 || ' minutes')::INTERVAL`,
     [userId, staleMins, season.id],
   )
-
-  if (staleSessions.length === 0) return { abandoned: 0, penalisedQuestions: 0 }
-
-  let penalisedQuestions = 0
-
-  for (const sess of staleSessions) {
-    const rewardScope = questionRewardScope(sess.mode)
-    const allIds      = sess.question_ids as unknown as string[]
-    const answeredSet = new Set(sess.answered_ids as unknown as string[])
-    const unanswered  = allIds.filter((id) => !answeredSet.has(id))
-
-    for (const qId of unanswered) {
-      // Insert a progress row with correct_count = 0 (no correct answer recorded).
-      // ON CONFLICT DO NOTHING: if the user later answers correctly the existing
-      // row with correct_count will be incremented normally by calculateSessionNP.
-      await pool.query(
-        `INSERT INTO mednexus_user_question_progress
-           (season_id, user_id, question_id, reward_scope, correct_count, discipline)
-         VALUES ($1, $2, $3, $4, 0, '')
-         ON CONFLICT (season_id, user_id, question_id, reward_scope) DO NOTHING`,
-        [season.id, userId, qId, rewardScope],
-      )
-      penalisedQuestions++
-    }
-  }
-
-  return { abandoned: staleSessions.length, penalisedQuestions }
+  return { abandoned: result.rowCount ?? 0, penalisedQuestions: 0 }
 }

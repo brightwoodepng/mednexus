@@ -20,7 +20,7 @@ export function applyEarningPreset(np: EconomyConfig, xp: typeof XP_CONFIG, pres
     np: {
       ...np,
       questionRewards: { ...np.questionRewards, trialTutor: { ...np.questionRewards.trialTutor, correct: npPerCorrect } },
-      examRewards: { ...np.examRewards, baseCap: scale(ECONOMY_CONFIG.examRewards.baseCap, npPerCorrect, 5) },
+      examCorrectNP: scale(2, npPerCorrect, 5),
       gameRewards: {
         ...np.gameRewards,
         solo: { ...np.gameRewards.solo, correctAnswer: scale(ECONOMY_CONFIG.gameRewards.solo.correctAnswer, npPerCorrect, 5) },

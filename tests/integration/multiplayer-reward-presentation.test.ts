@@ -15,7 +15,7 @@ describe("multiplayer reward presentation", () => {
     expect(presentation.participation).toContain(formatNexusPoints(config.participation))
     config.placeBonuses.forEach((bonus) => expect(presentation.placeBonuses).toContain(`+${formatNexusPoints(bonus)}`))
     expect(presentation.firstDailyWin).toContain(`+${formatNexusPoints(config.firstDailyWin)}`)
-    expect(presentation.dailyCap).toContain(formatNexusPoints(config.dailyCap))
+    expect(presentation).not.toHaveProperty("dailyCap")
     expect(getMultiplayerRewardRules()).toEqual(Object.values(presentation))
   })
 

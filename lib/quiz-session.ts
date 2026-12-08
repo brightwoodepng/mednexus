@@ -126,9 +126,9 @@ export function unrecordedQuizHistory(session: QuizSession, history: HistoryEntr
   return history.filter(entry => !recorded.has(entry.questionId))
 }
 
-/** Count completed Tutor answers on pause, once, without finalizing rewards. */
+/** Count completed Trial answers at a checkpoint, once, without finalizing rewards. */
 export function checkpointQuizSession(session: QuizSession, questions: Question[], now = Date.now()): { session: QuizSession; history: HistoryEntry[] } {
-  if (session.mode !== "trial") return { session, history: [] }
+  if (session.mode !== "trial") return { session: { ...session, updatedAt: now }, history: [] }
   const recorded = new Set(session.recordedQuestionIds ?? [])
   const completed = questions.filter(question => session.answers[question.id] != null && !recorded.has(question.id))
   const history: HistoryEntry[] = completed.map(question => {
