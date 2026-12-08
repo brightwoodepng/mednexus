@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), auth: vi.fn(), catalog: vi.fn(), page: vi.fn() }))
+const mocks = vi.hoisted(() => ({ query: vi.fn(), auth: vi.fn(), catalog: vi.fn(), page: vi.fn(), packRevision: vi.fn() }))
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/db", () => ({ default: { query: mocks.query } }))
 vi.mock("@/lib/admin-access", () => ({}))
 vi.mock("@/lib/request-auth", () => ({ requireAuthenticatedUser: mocks.auth }))
-vi.mock("@/lib/question-bank-server", () => ({ getQuestionCatalog: mocks.catalog, getQuestionPage: mocks.page }))
+vi.mock("@/lib/question-bank-server", () => ({ getQuestionCatalog: mocks.catalog, getQuestionPage: mocks.page, getModulePackRevision: mocks.packRevision }))
 
 import { GET } from "@/app/api/questions/route"
 
@@ -18,6 +18,7 @@ describe("guest MCQ access", () => {
     mocks.auth.mockResolvedValue({ uid: "guest_1", isGuest: true })
     mocks.query.mockResolvedValue({ rows: level ? [{ level }] : [] })
     mocks.catalog.mockResolvedValue({ modules: [] })
+    mocks.packRevision.mockResolvedValue(null)
     mocks.page.mockResolvedValue({ questions: [], totalCount: 0 })
     const response = await GET(new NextRequest("http://localhost/api/questions?view=catalog&classLevel=Level+600"))
     expect(response.status).toBe(200)
@@ -26,6 +27,7 @@ describe("guest MCQ access", () => {
 
     const questions = await GET(new NextRequest("http://localhost/api/questions?view=runtime&module=Example"))
     expect(questions.status).toBe(200)
+    expect(mocks.packRevision).toHaveBeenLastCalledWith("Example", level ?? "")
     expect(mocks.page).toHaveBeenLastCalledWith(expect.objectContaining({ moduleName: "Example", academicLevel: level ?? "" }))
   })
 })

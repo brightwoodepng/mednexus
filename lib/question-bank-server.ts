@@ -411,6 +411,20 @@ export async function getQuestionPage(options: QuestionPageOptions): Promise<Que
   return { questions, total: filtered.length, updatedAt: status.updatedAt }
 }
 
+/** Check the current module audience and bank revision before accessing a shared pack page. */
+export async function getModulePackRevision(moduleName: string, academicLevel: string | null) {
+  if (!(process.env.DATABASE_URL || process.env.POSTGRES_URL)) return null
+  const { default: pool } = await import("@/lib/db")
+  const { rows } = await pool.query<{ revision: string }>(
+    `SELECT source.updated_at::text AS revision
+       FROM mednexus_questions source
+      WHERE source.id = 1
+        AND ${mcqAcademicAccess("jsonb_build_object('module', $1::text)", '$2')}`,
+    [moduleName, academicLevel],
+  )
+  return rows[0]?.revision ?? null
+}
+
 export async function getModuleQuestionVersion(moduleName: string, academicLevel: string | null = null) {
   if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
     const { default: pool } = await import("@/lib/db")
