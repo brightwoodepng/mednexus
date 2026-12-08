@@ -111,6 +111,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [tab, setTab] = useState<Tab>("overview");
+  const [selectedPreset, setSelectedPreset] = useState<(typeof earningPresets)[number]["name"] | null>(null);
   const [currency, setCurrency] = useState<"np" | "xp">("np");
   const [activity, setActivity] = useState("Trial and Tutor");
   const selectedActivity = activityRules.find(rule => rule.label === activity && rule[currency].length) ?? activityRules[0];
@@ -146,6 +147,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
         throw new Error(body.error ?? "Unable to load Economy.");
       setData(body);
       setPrizeRules(body.prizeRules);
+      setSelectedPreset(null);
       setNPConfig(body.config.npConfig);
       setXPConfig(body.config.xpConfig);
     } catch (cause) {
@@ -272,8 +274,8 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
       {tab === "overview" && (
         <div className="space-y-5">
           <section className={card}>
-            <h2 className="text-2xl font-bold">Economy overview</h2>
-            <dl className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3">
+            <h2 className="text-lg font-bold">Economy overview</h2>
+            <dl className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-4">
               <Stat label="Learners" value={data.dryRunReport.approved_users} />
               <Stat
                 label="NP supply"
@@ -307,18 +309,23 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
 
       {tab === "rewards" && (
         <div className="space-y-4">
-          <label className="block max-w-xs text-sm font-bold">
-            Ranking period
-            <select className={`${control} mt-1 w-full`} value={period} disabled={Boolean(busy)} onChange={(event) => {
-              const next = event.target.value as RankingRewardPeriod;
-              setPeriod(next);
-              setPeriodKey(previousRankingPeriod(next));
-              setRewardPreview(null);
-              setPayoutConfirmation("");
-            }}>
-              {rankingRewardPeriods.map((item) => <option key={item} value={item}>{rankingRewardLabels[item]}</option>)}
-            </select>
-          </label>
+          <section className={card}>
+            <h2 className="font-bold">Leaderboard rewards</h2>
+            <div role="group" aria-label="Ranking period" className="mt-3 grid max-w-sm grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+              {rankingRewardPeriods.map(next => (
+                <button key={next} type="button" aria-pressed={period === next} disabled={Boolean(busy)}
+                  className="min-h-10 rounded-lg px-2 text-sm font-semibold aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm"
+                  onClick={() => {
+                    setPeriod(next);
+                    setPeriodKey(previousRankingPeriod(next));
+                    setRewardPreview(null);
+                    setPayoutConfirmation("");
+                  }}>
+                  {rankingRewardLabels[next]}
+                </button>
+              ))}
+            </div>
+          </section>
           <div className="grid gap-4 lg:grid-cols-2">
             <section className={card}>
               <h2 className="mb-3 text-lg font-bold">{rankingRewardLabels[period]} prizes</h2>
@@ -406,8 +413,9 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
               <h2 className="font-bold">Earning presets</h2>
               <div className="mt-3 grid grid-cols-3 gap-2">
                 {earningPresets.map((preset) => (
-                  <button type="button" key={preset.name} className="min-h-11 rounded-xl border px-2 text-sm font-semibold hover:border-primary hover:bg-primary/5" onClick={() => {
+                  <button type="button" key={preset.name} aria-pressed={selectedPreset === preset.name} className="min-h-11 rounded-xl border px-2 text-sm font-semibold hover:border-primary aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={() => {
                     const draft = applyEarningPreset(npConfig as unknown as EconomyConfig, xpConfig as unknown as RuntimeXPConfig, preset);
+                    setSelectedPreset(preset.name);
                     setNPConfig(draft.np);
                     setXPConfig(draft.xp);
                     setConfigPreview([]);
@@ -430,17 +438,19 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                 </button>
               ))}
             </div>
-            <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Reward activity">
+            <div className="mt-4 flex flex-wrap gap-1.5 border-t border-border pt-4" role="group" aria-label="Reward activity">
               {activityRules.filter(rule => rule[currency].length).map(({ label }) => <button key={label} type="button" aria-pressed={selectedActivity.label === label}
                 onClick={() => setActivity(label)} className="min-h-10 rounded-lg border px-3 text-sm font-semibold aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary">{label}</button>)}
             </div>
-            <div className="mt-4 grid items-start gap-3 lg:grid-cols-2">
+            <h3 className="mt-5 text-sm font-bold">{selectedActivity.label}</h3>
+            <div className="mt-2 grid items-start gap-3 lg:grid-cols-2">
               {selectedActivity[currency].map(([name, path]) => {
                 const config = currency === "np" ? npConfig : xpConfig;
                 const setConfig = currency === "np" ? setNPConfig : setXPConfig;
                 return <div key={path} className="rounded-xl border p-4">
                   <RuleLabel label={name} field={path} />
                   <ConfigFields path={`${selectedActivity.label}.${currency}.${path}`} value={getRuleValue(config, path)} set={(value) => {
+                    setSelectedPreset(null);
                     setConfig(updateRuleValue(config, path.split("."), value));
                     setConfigPreview([]);
                     setConfigConfirmation("");
@@ -810,9 +820,9 @@ function Stat({
   value: string | number | undefined;
 }) {
   return (
-    <div>
-      <dt className="text-[11px] text-muted-foreground">{label}</dt>
-      <dd className="font-bold tabular-nums">{value ?? "—"}</dd>
+    <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-xl font-bold tabular-nums">{value ?? "—"}</dd>
     </div>
   );
 }

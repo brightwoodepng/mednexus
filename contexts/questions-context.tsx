@@ -261,6 +261,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [questionCount, setQuestionCount] = useState<number | null>(null)
+  const [catalogOwner, setCatalogOwner] = useState<string>()
   const [catalog, setCatalog] = useState<QuestionCatalogModule[]>([])
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState<string | null>(null)
@@ -341,6 +342,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
       const modules = Array.isArray(data.modules) ? data.modules : []
       const totalCount = Number(data.totalCount ?? modules.reduce((sum, module) => sum + module.count, 0))
       setCatalog(modules)
+      setCatalogOwner(userId)
       setQuestionCount(totalCount)
       setLastUpdated(data.updatedAt ? new Date(data.updatedAt) : null)
       try {
@@ -357,7 +359,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
         setCatalogLoading(false)
       }
     }
-  }, [catalogKey])
+  }, [catalogKey, userId])
 
   const reloadGameCatalog = useCallback(async () => {
     setGameCatalogLoading(true)
@@ -394,6 +396,7 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
       persistedQuestionsRef.current = []
       setQuestions([])
       setCatalog([])
+      setCatalogOwner(undefined)
       setGameCatalog([])
       setQuestionCount(null)
       setLastUpdated(null)
@@ -421,6 +424,39 @@ export function QuestionsProvider({ children }: { children: ReactNode }) {
     }
     void reloadCatalog()
   }, [authReady, catalogKey, reloadCatalog, userId])
+
+  useEffect(() => {
+    if (!authReady || !userId || catalogOwner === userId) return
+    const retryCatalog = () => { void reloadCatalog() }
+    window.addEventListener("online", retryCatalog)
+    return () => window.removeEventListener("online", retryCatalog)
+  }, [authReady, catalogOwner, reloadCatalog, userId])
+
+  useEffect(() => {
+    if (!authReady || !userId || catalogOwner !== userId || !catalog.length) return
+    let stopped = false
+    let running = false
+    async function downloadMissingModules(owner: string) {
+      if (running || !navigator.onLine) return
+      running = true
+      try {
+        for (const module of catalog) {
+          if (stopped || sessionOwner.current !== owner || !navigator.onLine) break
+          if (!module.count || await loadMcqPack(owner, module.name).catch(() => null)) continue
+          if (stopped || sessionOwner.current !== owner || !navigator.onLine) break
+          await automaticModules.current!.load(owner, module.name).catch(() => null)
+        }
+      } finally { running = false }
+    }
+    const start = () => { void downloadMissingModules(userId) }
+    const timer = window.setTimeout(start, 1000)
+    window.addEventListener("online", start)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      window.removeEventListener("online", start)
+    }
+  }, [authReady, catalog, catalogOwner, userId])
 
   const loadQuestionSet = useCallback(async (filter: QuestionSetFilter) => {
     questionSetRequest.current?.abort()

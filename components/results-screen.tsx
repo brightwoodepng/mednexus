@@ -4,7 +4,7 @@ import { useState } from "react"
 import type { BlockResult, Question, QuizMode } from "@/lib/types"
 import { CheckIcon, XIcon, EyeOffIcon, RotateCcwIcon, LayoutDashboardIcon } from "@/components/icons"
 import { TrialReviewPanel } from "@/components/trial-review-panel"
-import { Coins, Sparkles } from "lucide-react"
+import { Coins, Shuffle, Sparkles } from "lucide-react"
 
 interface ResultsScreenProps {
   result: BlockResult
@@ -17,9 +17,10 @@ interface ResultsScreenProps {
   payoutError?: string
   onReturn: () => void
   onRetry: () => void
+  onShuffle?: () => void
 }
 
-export function ResultsScreen({ result, moduleName, mode, questions, answers, earnedNP, earnedXP, payoutError, onReturn, onRetry }: ResultsScreenProps) {
+export function ResultsScreen({ result, moduleName, mode, questions, answers, earnedNP, earnedXP, payoutError, onReturn, onRetry, onShuffle }: ResultsScreenProps) {
   const [showReview, setShowReview] = useState(false)
   const canReview = mode === "trial" && questions && questions.length > 0 && answers
 
@@ -78,7 +79,12 @@ export function ResultsScreen({ result, moduleName, mode, questions, answers, ea
         )}
 
         {/* Actions */}
-        <div className="flex w-full flex-col gap-3 sm:flex-row">
+        <div className="grid w-full gap-2 sm:grid-cols-2">
+          {onShuffle && (
+            <button type="button" onClick={onShuffle} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:col-span-2">
+              <Shuffle size={18} /> Shuffle new questions
+            </button>
+          )}
           <button
             type="button"
             onClick={onRetry}
@@ -90,7 +96,7 @@ export function ResultsScreen({ result, moduleName, mode, questions, answers, ea
           <button
             type="button"
             onClick={onReturn}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold hover:bg-muted"
           >
             <LayoutDashboardIcon size={18} />
             Return to Dashboard

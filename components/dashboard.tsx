@@ -35,6 +35,7 @@ interface QuizReadyConfig {
 
 interface DashboardProps {
   onReadyForQuiz: (config: QuizReadyConfig) => void
+  onQuickPractice: (module: string) => void
   onOpenModules: (module?: string) => void
   onOpenWeakAreas: () => void
   onOpenLiveAssessments: () => void
@@ -109,7 +110,7 @@ const CARD_PALETTES = [
   { ring: "hover:ring-orange-400/50",  icon: "bg-orange-100 text-orange-600",   bar: "#f97316" },
 ]
 
-export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOpenLiveAssessments }: DashboardProps) {
+export function Dashboard({ onReadyForQuiz, onQuickPractice, onOpenModules, onOpenWeakAreas, onOpenLiveAssessments }: DashboardProps) {
   const { user, progress } = useApp()
   const currentStreak = useEconomy().loginStreak ?? progress.streak
   const [statisticsMode, setStatisticsMode] = useState<"trial" | "exam">("trial")
@@ -279,6 +280,19 @@ export function Dashboard({ onReadyForQuiz, onOpenModules, onOpenWeakAreas, onOp
         </div>
       )}
       <TrialDashboard catalog={catalog} onReadyForQuiz={onReadyForQuiz} onOpenModules={onOpenModules} onOpenWeakAreas={onOpenWeakAreas} />
+      {catalog.some(module => module.count >= 5) && (
+        <section aria-labelledby="quick-practice" className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
+          <h2 id="quick-practice" className="mb-3 text-lg font-bold">Quick Practice</h2>
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {catalog.filter(module => module.count >= 5).map(module => <li key={module.name}>
+              <button type="button" onClick={() => onQuickPractice(module.name)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl bg-card px-3 text-left text-sm font-semibold hover:text-primary">
+                <span>{module.name}</span><ArrowRightIcon size={15} />
+              </button>
+            </li>)}
+          </ul>
+        </section>
+      )}
+
 
     </div>
   )

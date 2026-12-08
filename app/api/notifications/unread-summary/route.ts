@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
         ), latest AS (
           (SELECT id, type, title, LEFT(body, 220) AS message, created_at FROM unread_broadcasts ORDER BY created_at DESC, id DESC LIMIT 1)
           UNION ALL
-          (SELECT id, type, NULL, LEFT(message, 220), created_at FROM unread_personal ORDER BY created_at DESC, id DESC LIMIT 1)
+          (SELECT id, type, NULL, LEFT(message, 220), created_at FROM unread_personal WHERE type <> 'streak' ORDER BY created_at DESC, id DESC LIMIT 1)
         )
         SELECT (SELECT COUNT(*)::int FROM unread_broadcasts) AS broadcast,
                (SELECT COUNT(*)::int FROM unread_personal) AS personal,
