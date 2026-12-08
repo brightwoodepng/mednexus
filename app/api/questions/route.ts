@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { getSharedModulePackPage } from "@/lib/shared-module-pack"
 import { adminAccessDenied, requireAdminRequest } from "@/lib/admin-access"
 import { boundedPagination, measuredJson } from "@/lib/api-efficiency"
 import {
@@ -158,7 +159,7 @@ export async function GET(req: NextRequest) {
     const authDuration = runtime ? performance.now() - authStartedAt : undefined
     const publicProjection = !runtime
     const databaseStartedAt = performance.now()
-    const result = await getQuestionPage({
+    const options = {
       pageSize,
       offset,
       moduleName: req.nextUrl.searchParams.get("module")?.trim() || undefined,
@@ -166,8 +167,11 @@ export async function GET(req: NextRequest) {
       topic: req.nextUrl.searchParams.get("topic")?.trim() || undefined,
       search: req.nextUrl.searchParams.get("q")?.trim().slice(0, 200) || undefined,
       publicProjection,
-      ...(scoped ? { academicLevel: await learnerAcademicLevel(auth) } : {}),
-    })
+      academicLevel: scoped ? await learnerAcademicLevel(auth) : null,
+    }
+    const result = runtime && options.moduleName && !options.discipline && !options.topic && !options.search
+      ? await getSharedModulePackPage(options.moduleName, options.academicLevel, pageSize, offset)
+      : await getQuestionPage(options)
     const payload = {
       questions: result.questions,
       updatedAt: result.updatedAt,
