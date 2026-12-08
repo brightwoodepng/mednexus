@@ -1,5 +1,5 @@
 {
   "framework": "nextjs",
-  "buildCommand": "node scripts/vercel-build.mjs",
+  "buildCommand": "node scripts/vercel-build.mjs && if [ \"$VERCEL_ENV\" = production ]; then pnpm run db:migrate-inline-mcq-media --live-neuroscience; fi",
   "installCommand": "pnpm install"
 }

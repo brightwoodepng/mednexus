@@ -34,8 +34,15 @@ async function migrate() {
     throw new Error("Vercel Blob is not configured; BLOB_READ_WRITE_TOKEN or VERCEL_OIDC_TOKEN is required")
   }
 
+  const liveNeuroscienceOnly = process.argv.includes("--live-neuroscience")
+  const scope = liveNeuroscienceOnly
+    ? `AND COALESCE(NULLIF(item.value->>'module',''), item.value->>'subject') = 'Neuroscience I'
+       AND COALESCE(NULLIF(item.value->>'moduleStatus',''),'live') = 'live'
+       AND COALESCE(NULLIF(item.value->>'status',''),'live') = 'live'`
+    : ""
+
   const { default: pool, ensureSchema } = await import("../lib/db")
-  if (!dryRun) await ensureSchema()
+  if (!dryRun && !liveNeuroscienceOnly) await ensureSchema()
   if (dryRun) {
     const summary = await pool.query<{
       pending_questions: number
@@ -46,7 +53,7 @@ async function migrate() {
        FROM mednexus_questions source
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) item(value)
        WHERE source.id=1
-         AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%'`,
+         AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%' ${scope}`,
     )
     const pendingQuestions = Number(summary.rows[0]?.pending_questions ?? 0)
     const encodedCharacters = Number(summary.rows[0]?.encoded_characters ?? 0)
@@ -65,7 +72,7 @@ async function migrate() {
      FROM mednexus_questions source
      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb))
        WITH ORDINALITY item(value,ordinality)
-     WHERE source.id=1 AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%'
+     WHERE source.id=1 AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%' ${scope}
      ORDER BY item.ordinality`,
   )
 
@@ -76,7 +83,19 @@ async function migrate() {
     try {
       await client.query("BEGIN")
       await client.query("SELECT updated_at FROM mednexus_questions WHERE id=1 FOR UPDATE")
-      const [normalized] = await externalizeLegacyQuestionMedia(client, [row.question], "inline-media-migration")
+      const current = await client.query<{ question: Question }>(
+        `SELECT item.value AS question FROM mednexus_questions source
+         CROSS JOIN LATERAL jsonb_array_elements(source.data) item(value)
+         WHERE source.id=1 AND item.value->>'id'=$1
+           AND item.value->>'mediaBase64' LIKE 'data:image/%;base64,%' ${scope}`,
+        [row.question.id],
+      )
+      if (!current.rows[0]) {
+        await client.query("COMMIT")
+        continue
+      }
+      const [normalized] = await externalizeLegacyQuestionMedia(client, [current.rows[0].question], "inline-media-migration")
+      if (normalized.mediaBase64) throw new Error("Embedded image was not externalized")
       await client.query(
         `UPDATE mednexus_questions source
          SET data=(
@@ -102,7 +121,7 @@ async function migrate() {
 
   // Preserve immutable assessment text and answers while replacing only legacy
   // inline media with the canonical media assets now stored on the bank record.
-  await pool.query(
+  if (!liveNeuroscienceOnly) await pool.query(
     `UPDATE mednexus_assessments assessment
      SET question_snapshot=(
        SELECT COALESCE(jsonb_agg(
@@ -136,7 +155,7 @@ async function migrate() {
     `SELECT COUNT(*)::int AS count
      FROM mednexus_questions source
      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(source.data,'[]'::jsonb)) item(value)
-     WHERE source.id=1 AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%'`,
+     WHERE source.id=1 AND COALESCE(item.value->>'mediaBase64','') LIKE 'data:image/%;base64,%' ${scope}`,
   )
   if (Number(remaining.rows[0]?.count ?? 0) !== 0) throw new Error("Inline MCQ media remains after migration")
   await pool.end()
@@ -145,5 +164,5 @@ async function migrate() {
 
 migrate().catch(error => {
   console.error("Inline MCQ media migration failed.", error)
-  process.exitCode = 1
+  process.exit(1)
 })
