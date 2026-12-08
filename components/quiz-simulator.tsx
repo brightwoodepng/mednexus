@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { useApp } from "@/contexts/app-context"
 import { computeResult } from "@/lib/modules"
 import type { QuizMode, HistoryEntry, BlockResult, Question, QuestionMedia } from "@/lib/types"
@@ -10,7 +10,7 @@ import { RichText } from "@/components/rich-text"
 import { useErrorFeedback } from "@/hooks/use-error-feedback"
 import { useStreakEngine } from "@/hooks/use-streak-engine"
 import { StreakCheer } from "@/components/streak-cheer"
-import { GrandFinaleModal } from "@/components/grand-finale-modal"
+import { Flame, Target, Trophy } from "lucide-react"
 import {
   XIcon,
   FlagIcon,
@@ -26,7 +26,6 @@ import {
 } from "@/components/icons"
 import { AppearanceModal } from "@/components/appearance-modal"
 import { useEconomy } from "@/contexts/economy-context"
-import { ECONOMY_CONFIG } from "@/lib/economy-config"
 import { useQuestionKeyboardNavigation } from "@/hooks/use-question-keyboard-navigation"
 import { useQuestionSwipeNavigation } from "@/hooks/use-question-swipe-navigation"
 import { unrecordedQuizHistory, type QuizSession } from "@/lib/quiz-session"
@@ -48,43 +47,12 @@ interface QuizSimulatorProps {
   session: QuizSession
   onSessionChange: (session: QuizSession) => void
   onExit: () => void
-  onReturnToDashboard: () => void
   onComplete: (result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string) => void
 }
 
-const SECONDS_PER_QUESTION = 90
 const SWIPE_HINT_STORAGE_KEY = "mednexus-quiz-swipe-hint:v1"
 
-// ── NP Float Toast ─────────────────────────────────────────────────────────────
-function NPFloatToast({
-  toast,
-  onDone,
-}: {
-  toast: { id: number; amount: number; capped: boolean }
-  onDone: () => void
-}) {
-  useEffect(() => {
-    const t = setTimeout(onDone, 900)
-    return () => clearTimeout(t)
-  }, [toast.id, onDone])
-
-  return (
-    <div
-      className={`
-        fixed top-24 left-1/2 pointer-events-none z-[150]
-        np-float-toast
-        px-4 py-1.5 rounded-full text-sm font-bold shadow-lg select-none
-        ${toast.capped
-          ? "bg-muted text-muted-foreground border border-border"
-          : "bg-emerald-500 text-white"}
-      `}
-    >
-      {toast.capped ? "+0 NP · Cap Reached" : `+${toast.amount} NP`}
-    </div>
-  )
-}
-
-export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled = false, session, onSessionChange, onExit, onReturnToDashboard, onComplete }: QuizSimulatorProps) {
+export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled = false, session, onSessionChange, onExit, onComplete }: QuizSimulatorProps) {
   const { user, progress, toggleFlag, recordHistory } = useApp()
   const { submitGameResult, startScoredActivity } = useEconomy()
   const { triggerError, isShaking, isFlashing } = useErrorFeedback()
@@ -102,9 +70,8 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   const [calcOpen, setCalcOpen] = useState(false)
   const [labsOpen, setLabsOpen] = useState(false)
   const [focusNavOpen, setFocusNavOpen] = useState(false)
-  const [showGrandFinale, setShowGrandFinale] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
-  const [npToast, setNpToast] = useState<{ id: number; amount: number; capped: boolean } | null>(null)
   const [showSwipeHint, setShowSwipeHint] = useState(false)
   const [keyboardOption, setKeyboardOption] = useState<string | null>(null)
   useEffect(() => { setKeyboardOption(null) }, [index])
@@ -112,10 +79,9 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
 
   // Per-question session data for anti-farming payout
   const sessionDataRef   = useRef<{questionId:string;discipline:string;isCorrect:boolean;currentStreak:number}[]>([])
-  // Guard: ensure payout is called at most once per session
-  const payoutCalledRef  = useRef(false)
+  // Guard both manual submission and the Exam timer.
+  const submissionStarted = useRef(false)
   const scoredSessionPromiseRef = useRef<Promise<string | null> | null>(null)
-  const payoutPromiseRef = useRef<Promise<unknown> | null>(null)
   const sessionRef = useRef(session)
   // Local streak tracking (for NP bonus calc; separate from streak engine state)
   const currentStreakRef = useRef(0)
@@ -123,8 +89,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   const bestStreakRef    = useRef(0)
 
   const startedAt = useRef(session.startedAt)
-  const finaleTriggeredRef = useRef(false)
-  const historyRecordedRef = useRef(false)
 
   const current = questions[index]
   const isSATA = current
@@ -153,7 +117,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     setIndex((currentIndex) => Math.min(questions.length - 1, currentIndex + 1))
   }, [questions.length])
 
-  const questionNavigationEnabled = !calcOpen && !labsOpen && !focusNavOpen && !showGrandFinale && !themeOpen
+  const questionNavigationEnabled = !calcOpen && !labsOpen && !focusNavOpen && !submitting && !themeOpen
 
   useQuestionKeyboardNavigation({
     enabled: questionNavigationEnabled,
@@ -203,28 +167,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     return () => window.clearTimeout(timeout)
   }, [])
 
-  // Repeat-cap estimate for NP toast (uses persisted history as proxy)
-  const repeatCapMap = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const entry of progress.history) {
-      if (entry.isCorrect) counts.set(entry.questionId, (counts.get(entry.questionId) ?? 0) + 1)
-    }
-    return counts
-  }, [progress.history])
-
-  function estimateTrialQuestionNP(repeatCount: number, streak: number) {
-    const multiplier = ECONOMY_CONFIG.antiFarming.repeatRewardMultipliers[repeatCount] ?? 0
-    const streakBonus = [...ECONOMY_CONFIG.questionRewards.trialTutor.streakThresholds]
-      .reverse()
-      .find((threshold) => streak >= threshold.minimum)?.bonus ?? 0
-    return {
-      amount: Math.floor(ECONOMY_CONFIG.questionRewards.trialTutor.correct * multiplier)
-        + Math.floor(streakBonus * multiplier),
-      capped: multiplier <= 0,
-    }
-  }
-
-  // Keep bestStreakRef current so the Grand Finale payout sees the final value
   useEffect(() => { bestStreakRef.current = streakEngine.bestStreak }, [streakEngine.bestStreak])
 
   function isAnswerCorrect(
@@ -277,6 +219,9 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   }, [answers, pendingSelections, index, onSessionChange, progress.flaggedQuestionIds, questions, sataLocked, sataSelections, struck])
 
   const submitBlock = useCallback(async () => {
+    if (submissionStarted.current) return
+    submissionStarted.current = true
+    setSubmitting(true)
     const timeTakenMs = Date.now() - startedAt.current
     const result: BlockResult = computeResult(questions, answers, timeTakenMs)
     const now = Date.now()
@@ -292,95 +237,49 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       isCorrect: isAnswerCorrect(answers[q.id] ?? null, q.correctAnswer ?? null),
       timestamp: now,
     }))
-    // Guard: Grand Finale (gamification path) records history eagerly when the
-    // finale fires so that weak areas clear even if the user exits without
-    // pressing Submit Block. Avoid double-recording here.
-    if (!historyRecordedRef.current) {
-      recordHistory(unrecordedQuizHistory(sessionRef.current, history))
-      historyRecordedRef.current = true
-    }
+    recordHistory(unrecordedQuizHistory(sessionRef.current, history))
 
-    // ── NP payout ──────────────────────────────────────────────────────────
     let earnedNP: number | undefined
     let earnedXP: number | undefined
     let payoutError: string | undefined
-    if (!payoutCalledRef.current && user?.uid && !user.uid.startsWith("guest-")) {
-      payoutCalledRef.current = true
-      const sessionId = await scoredSessionPromiseRef.current
-      if (!sessionId) {
-        payoutError = "Nexus Points could not be verified because the scoring session did not start."
-      }
-
-      if (mode === "exam" && sessionId) {
-        // Build session data from final submitted answers for anti-farming check
-        const examSessionData = questions.map((q) => ({
-          questionId: q.id,
-          discipline: q.subject,
-          isCorrect: isAnswerCorrect(answers[q.id] ?? null, q.correctAnswer ?? null),
-          currentStreak: 0,
-        }))
-        const primaryDiscipline = examSessionData[0]?.discipline ?? ""
-        try {
-          const data = await submitGameResult({
-            mode: "exam",
-            score: result.percentage,
-            correct: result.correct,
-            total: result.total,
-            bestStreak: 0,
-            isNewHigh: false,
-            sessionData: examSessionData,
-            sessionId: sessionId ?? undefined,
-            answers,
-            orderedAnswers: questions.map((question) => ({ questionId: question.id, answer: answers[question.id] ?? null })),
-            completionReason: "pool_completed",
-            clientRoundStartedAt: new Date(startedAt.current).toISOString(),
-            clientRoundFinishedAt: new Date().toISOString(),
-            selectedQuestionCount: questions.length,
-            answeredQuestionCount: questions.length,
-            examMeta: {
-              accuracy: result.percentage,
-              correct: result.correct,
-              total: result.total,
-              primaryDiscipline,
-            },
-          })
-          if (data) { earnedNP = data.earned; earnedXP = data.xpEarned }
-          else payoutError = "Nexus Points could not be verified. Your quiz result was still saved."
-        } catch {
-          payoutError = "Nexus Points could not be verified. Your quiz result was still saved."
-        }
-      } else if (mode === "trial" && !gamificationEnabled && sessionId) {
-        // Focus-mode Trial sessions complete through Submit Block.
-        // Await the committed payout before leaving the quiz so wallet state and
-        // the results screen both receive the authoritative award.
-        try {
-          const data = await submitGameResult({
-            mode,
+    if (user?.role === "user") {
+      try {
+        const sessionId = await scoredSessionPromiseRef.current
+        if (!sessionId) throw new Error("Missing scoring session")
+        const sessionData = mode === "exam"
+          ? history.map(entry => ({ questionId: entry.questionId, discipline: entry.subject, isCorrect: entry.isCorrect, currentStreak: 0 }))
+          : sessionDataRef.current
+        const data = await submitGameResult({
+          mode,
           score: result.percentage,
           correct: result.correct,
           total: result.total,
-          bestStreak: bestStreakRef.current,
+          bestStreak: mode === "exam" ? 0 : bestStreakRef.current,
           isNewHigh: false,
-          sessionData: sessionDataRef.current,
-          sessionId: sessionId ?? undefined,
+          sessionData,
+          sessionId,
           answers,
-          orderedAnswers: questions.map((question) => ({ questionId: question.id, answer: answers[question.id] ?? null })),
+          orderedAnswers: questions.map(question => ({ questionId: question.id, answer: answers[question.id] ?? null })),
           completionReason: "pool_completed",
           clientRoundStartedAt: new Date(startedAt.current).toISOString(),
           clientRoundFinishedAt: new Date().toISOString(),
           selectedQuestionCount: questions.length,
           answeredQuestionCount: questions.length,
-          })
-          if (data) { earnedNP = data.earned; earnedXP = data.xpEarned }
-          else payoutError = "Nexus Points could not be verified. Your quiz result was still saved."
-        } catch {
-          payoutError = "Nexus Points could not be verified. Your quiz result was still saved."
-        }
+          ...(mode === "exam" ? { examMeta: {
+            accuracy: result.percentage, correct: result.correct, total: result.total,
+            primaryDiscipline: sessionData[0]?.discipline ?? "",
+          } } : {}),
+        })
+        if (!data) throw new Error("Payout unavailable")
+        earnedNP = data.earned
+        earnedXP = data.xpEarned
+      } catch {
+        payoutError = "NP and XP could not be verified. Your quiz result was still saved."
       }
     }
 
     onComplete(result, history, earnedNP, earnedXP, payoutError)
-  }, [questions, answers, mode, gamificationEnabled, recordHistory, onComplete, submitGameResult, user])
+  }, [questions, answers, mode, recordHistory, onComplete, submitGameResult, user])
 
   // Exam timer
   useEffect(() => {
@@ -394,79 +293,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   useEffect(() => {
     if (mode === "exam" && timeLeft <= 0) void submitBlock()
   }, [mode, submitBlock, timeLeft])
-
-  // Grand Finale trigger — fires the exact moment the last question is answered.
-  // Placed before the early-return guard so hook call order is stable.
-  // answeredCount is computed inline to avoid a forward-reference issue.
-  // History is recorded HERE (not only in submitBlock) so that weak areas clear
-  // immediately even when the user returns to the dashboard without ever
-  // pressing Submit Block.
-  useEffect(() => {
-    if (!gamificationEnabled || mode !== "trial" || questions.length === 0) return
-    if (finaleTriggeredRef.current) return
-    const count = questions.filter((q) => {
-      const isSataQ = Array.isArray(q.correctAnswer) && (q.correctAnswer as string[]).length > 1
-      return isSataQ ? sataLocked.has(q.id) : answers[q.id] != null
-    }).length
-    if (count === questions.length) {
-      finaleTriggeredRef.current = true
-      // Eagerly persist history so weak-area state reflects the correct answers
-      // right now, regardless of which exit path the user takes afterward.
-      if (!historyRecordedRef.current) {
-        const now = Date.now()
-        const historyEntries: HistoryEntry[] = questions.map((q) => ({
-          id: `${q.id}-${now}-${Math.random().toString(36).slice(2, 7)}`,
-          questionId: q.id,
-          module: q.module,
-          subject: q.subject,
-          vignetteSnippet: q.vignette.slice(0, 120) + (q.vignette.length > 120 ? "…" : ""),
-          mode,
-          selectedOption: answers[q.id] ?? null,
-          correctOption: q.correctAnswer ?? null,
-          isCorrect: isAnswerCorrect(answers[q.id] ?? null, q.correctAnswer ?? null),
-          timestamp: now,
-        }))
-        recordHistory(unrecordedQuizHistory(sessionRef.current, historyEntries))
-        historyRecordedRef.current = true
-      }
-      setShowGrandFinale(true)
-
-      // Fire-and-forget payout for trial+gamification path
-      if (!payoutCalledRef.current && user?.uid && !user.uid.startsWith("guest-")) {
-        payoutCalledRef.current = true
-        let correctCount = 0
-        for (const q of questions) {
-          const isSataQ = Array.isArray(q.correctAnswer) && (q.correctAnswer as string[]).length > 1
-          if (isSataQ) {
-            const sel = [...(sataSelections[q.id] ?? [])].sort()
-            const cor = [...(q.correctAnswer as string[])].sort()
-            if (sataLocked.has(q.id) && sel.length === cor.length && sel.every((v, i) => v === cor[i])) correctCount++
-          } else {
-            if (answers[q.id] === (q.correctAnswer as string)) correctCount++
-          }
-        }
-        const acc = Math.round((correctCount / questions.length) * 100)
-        payoutPromiseRef.current = (scoredSessionPromiseRef.current ?? Promise.resolve(null)).then((sessionId) => submitGameResult({
-            mode: "trial",
-            score: acc,
-            correct: correctCount,
-            total: questions.length,
-            bestStreak: bestStreakRef.current,
-            isNewHigh: false,
-            sessionData: sessionDataRef.current,
-            sessionId: sessionId ?? undefined,
-            answers,
-            orderedAnswers: questions.map((question) => ({ questionId: question.id, answer: answers[question.id] ?? null })),
-            completionReason: "pool_completed",
-            clientRoundStartedAt: new Date(startedAt.current).toISOString(),
-            clientRoundFinishedAt: new Date().toISOString(),
-            selectedQuestionCount: questions.length,
-            answeredQuestionCount: questions.length,
-          })).catch(() => null)
-      }
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answers, sataLocked])
 
   if (!current) {
     return (
@@ -482,6 +308,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   }
 
   function selectOption(optionId: string) {
+    if (submissionStarted.current) return
     if (isSATA) {
       if (isLocked) return
       setSataSelections(prev => {
@@ -507,7 +334,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   }
 
   function commitSingleAnswer(optionId: string) {
-    if (mode !== "trial" || isSATA || committedAnswer !== null) return
+    if (submissionStarted.current || mode !== "trial" || isSATA || committedAnswer !== null) return
     setAnswers(prev => ({ ...prev, [current.id]: optionId }))
 
     const isCorrect = optionId === (current.correctAnswer as string)
@@ -524,11 +351,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     if (gamificationEnabled) {
       if (!isCorrect) triggerError()
       streakEngine.recordAnswer(isCorrect)
-      if (isCorrect) {
-        const capCount = repeatCapMap.get(current.id) ?? 0
-        const estimate = estimateTrialQuestionNP(capCount, newStreak)
-        setNpToast({ id: Date.now(), ...estimate })
-      }
     }
   }
 
@@ -539,7 +361,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   }
 
   function lockInSata() {
-    if (!isSATA || isLocked || sataSelected.length === 0) return
+    if (submissionStarted.current || !isSATA || isLocked || sataSelected.length === 0) return
     setAnswers(prev => ({ ...prev, [current.id]: sataSelected }))
     setSataLocked(prev => { const n = new Set(prev); n.add(current.id); return n })
 
@@ -560,11 +382,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       if (gamificationEnabled) {
         if (!correct) triggerError()
         streakEngine.recordAnswer(correct)
-        if (correct) {
-          const capCount = repeatCapMap.get(current.id) ?? 0
-          const estimate = estimateTrialQuestionNP(capCount, newStreak)
-          setNpToast({ id: Date.now(), ...estimate })
-        }
       }
     }
   }
@@ -597,63 +414,12 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     return isSataQ ? sataLocked.has(q.id) : answers[q.id] != null
   }).length
 
-  // ── Dynamic Milestone Tier (Task 5) ──────────────────────────────────────
-  // Percentage-based so pacing feels correct for any quiz length.
-  // Strictly dormant unless Trial Mode + gamification opt-in.
-  const milestoneTier: 0 | 1 | 2 | 3 = (() => {
-    if (!gamificationEnabled || mode !== "trial" || questions.length === 0) return 0
-    const pct = answeredCount / questions.length
-    if (pct >= 0.75) return 3
-    if (pct >= 0.50) return 2
-    if (pct >= 0.25) return 1
-    return 0
-  })()
-
-  // ── Grand Finale stats (Task 6) ──────────────────────────────────────────
-  // Computed once when the finale modal is visible; zeroed otherwise.
-  const { finaleAccuracy, finaleCorrectCount } = (() => {
-    if (!showGrandFinale || questions.length === 0) return { finaleAccuracy: 0, finaleCorrectCount: 0 }
-    let correct = 0
-    for (const q of questions) {
-      const isSataQ = Array.isArray(q.correctAnswer) && (q.correctAnswer as string[]).length > 1
-      if (isSataQ) {
-        const sel = [...(sataSelections[q.id] ?? [])].sort()
-        const cor = [...(q.correctAnswer as string[])].sort()
-        if (sataLocked.has(q.id) && sel.length === cor.length && sel.every((v, i) => v === cor[i])) correct++
-      } else {
-        if (answers[q.id] === (q.correctAnswer as string)) correct++
-      }
-    }
-    return { finaleCorrectCount: correct, finaleAccuracy: Math.round((correct / questions.length) * 100) }
-  })()
-  const finaleTimeTaken = showGrandFinale ? Math.round((Date.now() - startedAt.current) / 1000) : 0
-
-  // ── Grand Finale retry handler ────────────────────────────────────────────
-  // Resets all quiz state so the user can replay the same question pool.
-  async function waitForPendingPayout() {
-    await payoutPromiseRef.current
-  }
-
-  async function handleRetry() {
-    await waitForPendingPayout()
-    setShowGrandFinale(false)
-    finaleTriggeredRef.current  = false
-    historyRecordedRef.current  = false
-    payoutCalledRef.current     = false
-    payoutPromiseRef.current    = null
-    beginScoredSession()
-    sessionDataRef.current      = []
-    currentStreakRef.current    = 0
-    setIndex(0)
-    setAnswers({})
-    setPendingSelections({})
-    setStruck({})
-    setSataSelections({})
-    setSataLocked(new Set())
-    setTimeLeft(questions.length * SECONDS_PER_QUESTION)
-    startedAt.current = Date.now()
-    streakEngine.reset()
-  }
+  const gameTrial = mode === "trial" && gamificationEnabled
+  const progressFraction = answeredCount / questions.length
+  const milestoneTier = progressFraction >= 0.75 ? 3 : progressFraction >= 0.5 ? 2 : progressFraction >= 0.25 ? 1 : 0
+  const correctSoFar = gameTrial
+    ? questions.filter(question => isAnswerCorrect(answers[question.id] ?? null, question.correctAnswer ?? null)).length
+    : 0
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-background md:relative md:inset-auto md:z-auto md:h-full">
@@ -664,25 +430,14 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       {/* Dynamic Streak Engine cheer — Trial Mode + gamification only, dormant otherwise */}
       <StreakCheer event={streakEngine.cheerEvent} onDone={streakEngine.clearCheer} />
 
-      {/* NP float toast — Trial Mode + gamification only */}
-      {npToast && gamificationEnabled && (
-        <NPFloatToast key={npToast.id} toast={npToast} onDone={() => setNpToast(null)} />
-      )}
-
-      {/* Grand Finale — intercepts session end, Trial Mode + gamification only */}
-      {showGrandFinale && (
-        <GrandFinaleModal
-          bestStreak={streakEngine.bestStreak}
-          milestoneTier={milestoneTier}
-          accuracy={finaleAccuracy}
-          correctCount={finaleCorrectCount}
-          totalQuestions={questions.length}
-          timeTakenSeconds={finaleTimeTaken}
-          questions={questions}
-          answers={answers}
-          onReturnToDashboard={() => { void waitForPendingPayout().then(onReturnToDashboard) }}
-          onRetry={() => { void handleRetry() }}
-        />
+      {gameTrial && (
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-b border-primary/15 bg-primary/5 px-3 py-2 text-xs font-semibold sm:gap-x-6">
+          <span className="inline-flex items-center gap-1.5"><Target size={14} className="text-primary" aria-hidden="true" />{correctSoFar} correct</span>
+          <span className="inline-flex items-center gap-1.5"><Flame size={14} className="text-amber-600 dark:text-amber-400" aria-hidden="true" />{streakEngine.streak} streak</span>
+          <span className="inline-flex items-center gap-1.5"><Trophy size={14} className="text-primary" aria-hidden="true" />Best {streakEngine.bestStreak}</span>
+          {milestoneTier > 0 && <MilestoneTag key={milestoneTier} tier={milestoneTier as 1 | 2 | 3} />}
+          {user?.role === "user" && <span className="text-muted-foreground">NP and XP verified on submit</span>}
+        </div>
       )}
 
       {/* ── Mobile focus-mode top bar (hidden on md+) ── */}
@@ -692,7 +447,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
           <button type="button" onClick={() => setThemeOpen(true)} aria-label="Appearance" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><PaletteIcon size={18} /></button>
           <button type="button" onClick={() => setLabsOpen(true)} aria-label="Lab Values" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><FlaskIcon size={18} /></button>
           <button type="button" onClick={() => setCalcOpen(true)} aria-label="Calculator" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><CalculatorIcon size={18} /></button>
-          <button type="button" onClick={() => { void waitForPendingPayout().then(onExit) }} aria-label="Exit session" className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><XIcon size={18} /></button>
+          <button type="button" onClick={onExit} disabled={submitting} aria-label="Exit session" className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><XIcon size={18} /></button>
         </div>
 
       </header>
@@ -713,9 +468,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
           <span className="hidden shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline">
             {mode === "trial" ? "Tutor" : "Exam"}
           </span>
-          {milestoneTier > 0 && (
-            <MilestoneTag key={milestoneTier} tier={milestoneTier as 1 | 2 | 3} />
-          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -725,7 +477,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
               <span className="text-xs sm:text-sm">{formatTime(timeLeft)}</span>
             </div>
           )}
-          <button type="button" onClick={() => { void waitForPendingPayout().then(onExit) }} aria-label="Exit session" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><XIcon size={18} /></button>
+          <button type="button" onClick={onExit} disabled={submitting} aria-label="Exit session" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><XIcon size={18} /></button>
         </div>
       </header>
 
@@ -994,7 +746,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
         <div className="grid grid-cols-3 gap-2">
           <button type="button" onClick={goToPreviousQuestion} disabled={index === 0} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground disabled:opacity-40"><ChevronLeftIcon size={16} /><span>Previous</span></button>
           <button type="button" onClick={() => setFocusNavOpen(true)} aria-label="Question navigator" aria-expanded={focusNavOpen} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary/10 px-1 text-xs font-semibold text-primary"><span>Q {index + 1}/{questions.length}</span><ChevronDownIcon size={14} /></button>
-          <button type="button" onClick={index === questions.length - 1 ? submitBlock : goToNextQuestion} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground"><span>{index === questions.length - 1 ? "Submit" : "Next"}</span><ChevronRightIcon size={16} /></button>
+          <button type="button" disabled={submitting} onClick={index === questions.length - 1 ? submitBlock : goToNextQuestion} className="flex h-12 min-w-0 items-center justify-center gap-1 rounded-xl bg-primary px-1 text-xs font-semibold text-primary-foreground"><span>{submitting ? "Submitting…" : index === questions.length - 1 ? "Submit" : "Next"}</span><ChevronRightIcon size={16} /></button>
         </div>
       </div>
 
@@ -1014,9 +766,10 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
           <button
             type="button"
             onClick={submitBlock}
+            disabled={submitting}
             className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 active:opacity-80"
           >
-            Submit Block
+            {submitting ? "Submitting…" : "Submit Block"}
             <CheckIcon size={18} />
           </button>
         ) : (

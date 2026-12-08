@@ -12,6 +12,7 @@ interface ResultsScreenProps {
   mode?: QuizMode
   questions?: Question[]
   answers?: Record<string, string | string[] | null>
+  gamifiedTrial?: boolean
   earnedNP?: number
   earnedXP?: number
   payoutError?: string
@@ -45,7 +46,7 @@ const RANK_STYLES: Record<ProficiencyRank, { text: string; ring: string; blurb: 
   Novice: { text: "text-destructive", ring: "text-destructive", blurb: "Review the explanations and try again." },
 }
 
-export function ResultsScreen({ result, moduleName, mode, questions, answers, earnedNP, earnedXP, payoutError, onReturn, onRetry }: ResultsScreenProps) {
+export function ResultsScreen({ result, moduleName, mode, questions, answers, gamifiedTrial, earnedNP, earnedXP, payoutError, onReturn, onRetry }: ResultsScreenProps) {
   const [showReview, setShowReview] = useState(false)
   const rankStyle = RANK_STYLES[result.rank]
   // SVG circle geometry for the score ring.
@@ -98,12 +99,16 @@ export function ResultsScreen({ result, moduleName, mode, questions, answers, ea
 
         <p className="mb-8 text-center text-sm text-muted-foreground text-pretty">{rankStyle.blurb}</p>
 
-        {/* Server-confirmed NP result for both Trial and Exam completions */}
+        {gamifiedTrial && (earnedNP !== undefined || earnedXP !== undefined) && (
+          <p role="status" className="mb-3 flex items-center gap-2 rounded-full bg-primary/10 px-4 py-2 text-sm font-bold text-primary motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95">
+            <TrophyIcon size={16} /> Rewards verified · {earnedNP ?? 0} NP · {earnedXP ?? 0} XP
+          </p>
+        )}
         {(earnedNP !== undefined || earnedXP !== undefined) && <div className="mb-6 grid w-full gap-3 sm:grid-cols-2">
         {earnedXP !== undefined && (
           <section className="flex items-start gap-3 rounded-2xl border border-violet-500/20 bg-violet-500/5 p-4 text-left shadow-sm" aria-label={`${earnedXP} experience points`}>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600"><Sparkles size={19} aria-hidden /></span>
-            <div><p className="text-xs font-semibold text-muted-foreground">Verified Experience</p><p className="mt-0.5 text-2xl font-bold tabular-nums text-violet-600 dark:text-violet-300">+<BountyCountup target={earnedXP}/> XP</p><p className="mt-1 text-xs text-muted-foreground">Counts toward monthly, seasonal, and lifetime rankings.</p></div>
+            <div><p className="text-xs font-semibold text-muted-foreground">Verified Experience</p><p className="mt-0.5 text-2xl font-bold tabular-nums text-violet-600 dark:text-violet-300">+<BountyCountup target={earnedXP}/> XP</p><p className="mt-1 text-xs text-muted-foreground">Counts toward weekly, monthly, and all-time rankings.</p></div>
           </section>
         )}
         {earnedNP !== undefined && (

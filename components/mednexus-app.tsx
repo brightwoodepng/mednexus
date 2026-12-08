@@ -499,6 +499,7 @@ export function MedNexusApp() {
     mode: QuizMode
     questions: Question[]
     answers: Record<string, string | string[] | null>
+    gamifiedTrial?: boolean
     earnedNP?: number
     earnedXP?: number
     payoutError?: string
@@ -787,6 +788,7 @@ export function MedNexusApp() {
       mode: activeQuiz.mode,
       questions: activeQuiz.questions,
       answers,
+      gamifiedTrial: activeQuiz.mode === "trial" && activeQuiz.gamificationEnabled,
       earnedNP,
       earnedXP,
       payoutError,
@@ -853,7 +855,7 @@ export function MedNexusApp() {
   if (safeScreen === "quiz" && activeQuiz) {
     return (
       <div className="h-screen">
-        <QuizSimulator questions={activeQuiz.questions} moduleName={activeQuiz.moduleName} mode={activeQuiz.mode} gamificationEnabled={activeQuiz.gamificationEnabled} session={activeQuiz.session} onSessionChange={handleQuizSessionChange} onExit={exitQuiz} onReturnToDashboard={() => { clearQuizSession(user.uid); saveActiveQuizSession(null); setActiveQuiz(null); handleScreenNavigation("dashboard") }} onComplete={handleQuizComplete} />
+        <QuizSimulator questions={activeQuiz.questions} moduleName={activeQuiz.moduleName} mode={activeQuiz.mode} gamificationEnabled={activeQuiz.gamificationEnabled} session={activeQuiz.session} onSessionChange={handleQuizSessionChange} onExit={exitQuiz} onComplete={handleQuizComplete} />
         {discardQuizOpen && <QuizSessionChoice title="Pause or discard this attempt?" description={`${Object.values(activeQuiz.session.answers).filter(answer => answer !== null).length} of ${activeQuiz.questions.length} questions answered. ${activeQuiz.mode === "exam" ? "The exam timer keeps running while you are away." : "Save your place and continue whenever you are ready."}`} tertiaryLabel={activeQuiz.mode === "trial" ? (savingQuiz ? "Saving progress…" : "Save progress & return to dashboard") : undefined} onTertiary={activeQuiz.mode === "trial" ? () => void pauseQuiz() : undefined} primaryLabel="Keep studying" secondaryLabel="Discard attempt" onPrimary={() => setDiscardQuizOpen(false)} onSecondary={() => { clearQuizSession(user.uid); saveActiveQuizSession(null); setResumeCandidate(null); setDiscardQuizOpen(false); setActiveQuiz(null); handleScreenNavigation("dashboard") }} />}
       </div>
     )
@@ -950,7 +952,7 @@ export function MedNexusApp() {
           {safeScreen === "store-cosmetics" && <NexusStoreCosmeticsPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "store-vault" && <NexusStoreVaultPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "results" && !lastResult && <p role="status">The results for this attempt are unavailable on this device.</p>}
-          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
+          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} gamifiedTrial={lastResult.gamifiedTrial} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
     </LearnerWorkspaceShell>
       {preparingQuiz && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 backdrop-blur-sm"><p role="status" className="rounded-xl bg-card p-5 font-semibold shadow-lg">Loading questions…</p></div>}
       <Modal open={Boolean(quizSetupError)} onClose={() => setQuizSetupError("")} title="Unable to open questions"><p role="alert">{quizSetupError}</p></Modal>
