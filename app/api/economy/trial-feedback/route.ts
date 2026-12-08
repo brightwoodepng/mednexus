@@ -20,10 +20,14 @@ export async function GET(req: NextRequest) {
     const trial = npConfig.questionRewards.trialTutor
     const repeatRule = npConfig.repeatReward
     const repeats = hasRepeatReduction(repeatRule) ? (await pool.query<{ counts: Record<string, number> }>(
-      `SELECT COALESCE(jsonb_object_agg(p.question_id, p.correct_count), '{}') AS counts
-       FROM mednexus_user_question_progress p
-       JOIN mednexus_exam_sessions s ON s.id=$1 AND s.user_id=$2 AND s.season_id=p.season_id
-       WHERE p.user_id=$2 AND p.reward_scope='trial' AND s.question_ids ? p.question_id`, [sessionId, auth.uid],
+      `SELECT COALESCE(jsonb_object_agg(prior.question_id, prior.correct_count), '{}') AS counts
+       FROM (
+         SELECT p.question_id, SUM(p.correct_count)::int AS correct_count
+         FROM mednexus_user_question_progress p
+         JOIN mednexus_exam_sessions s ON s.id=$1 AND s.user_id=$2 AND s.season_id=p.season_id
+         WHERE p.user_id=$2 AND s.question_ids ? p.question_id
+         GROUP BY p.question_id
+       ) prior`, [sessionId, auth.uid],
     )).rows[0]?.counts : undefined
     return NextResponse.json({
       enabled: npConfig.enabledEarningModes.mcq_trial_tutor,
