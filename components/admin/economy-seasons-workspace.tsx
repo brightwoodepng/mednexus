@@ -26,7 +26,7 @@ import {
 import { rankingRewardLabels, rankingRewardPeriods, previousRankingPeriod, type RankingRewardPeriod } from "@/lib/ranking-reward-periods";
 import type { RankingPrizeRules } from "@/lib/admin-ranking-rewards";
 import { defaultRepeatReward, repeatRewardMultiplier, type RepeatRewardRule } from "@/lib/repeat-rewards";
-import { applyEarningPreset, dailyCorrectAnswers, earningPresetRates, earningPresets } from "@/lib/economy-earning-presets";
+import { applyEarningPreset, earningPresets } from "@/lib/economy-earning-presets";
 import type { EconomyConfig } from "@/lib/economy-config";
 import type { RuntimeXPConfig } from "@/lib/economy-runtime-config";
 
@@ -121,7 +121,6 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
   const [prizeRules, setPrizeRules] = useState<RankingPrizeRules | null>(null);
   const [npConfig, setNPConfig] = useState<Record<string, unknown>>({}),
     [xpConfig, setXPConfig] = useState<Record<string, unknown>>({}),
-    [configReason, setConfigReason] = useState(""),
     [configPreview, setConfigPreview] = useState<
       Array<{ path: string; before: unknown; after: unknown }>
     >([]),
@@ -405,23 +404,18 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
           {canReset && (
             <section className={card}>
               <h2 className="font-bold">Earning presets</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Based on the highest Store price and 20 new correct Trial answers per day. Estimates use base rewards.</p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                {earningPresets.map((preset) => {
-                  const np = npConfig as unknown as EconomyConfig;
-                  const rates = earningPresetRates(np, preset);
-                  return <button type="button" key={preset.name} className="rounded-xl border p-3 text-left hover:border-primary" onClick={() => {
-                    const draft = applyEarningPreset(np, xpConfig as unknown as RuntimeXPConfig, preset);
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {earningPresets.map((preset) => (
+                  <button type="button" key={preset.name} className="min-h-11 rounded-xl border px-2 text-sm font-semibold hover:border-primary hover:bg-primary/5" onClick={() => {
+                    const draft = applyEarningPreset(npConfig as unknown as EconomyConfig, xpConfig as unknown as RuntimeXPConfig, preset);
                     setNPConfig(draft.np);
                     setXPConfig(draft.xp);
                     setConfigPreview([]);
                     setConfigConfirmation("");
                   }}>
-                    <span className="block font-bold">{preset.name}</span>
-                    <span className="block text-xs text-muted-foreground">{rates.npPerCorrect} NP and {rates.xpPerCorrect} XP per correct Trial answer</span>
-                    <span className="block text-xs text-muted-foreground">About {Math.ceil(rates.answers / dailyCorrectAnswers)} days for {labelFor(rates.id)} ({rates.price.toLocaleString()} NP)</span>
-                  </button>;
-                })}
+                    {preset.name}
+                  </button>
+                ))}
               </div>
             </section>
           )}
@@ -485,25 +479,19 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
             <section
               className={`${card} sticky bottom-3 border-primary/25 shadow-lg`}
             >
-              <div className="grid gap-4 lg:grid-cols-[1fr_auto]">
-                <label className="text-sm font-bold">
-                  Reason for this change (optional)
-                  <input
-                    value={configReason}
-                    onChange={(event) => setConfigReason(event.target.value)}
-                    placeholder="Example: Adjust Trial completion rewards"
-                    className={`${control} mt-2 w-full`}
-                  />
-                </label>
+              {configPreview.length === 0 && (
                 <button
+                  type="button"
+                  disabled={Boolean(busy)}
                   onClick={async () => {
                     const result = await request(
                       { action: "preview_config", npConfig, xpConfig },
                       "config",
                     );
-                    if (result) setConfigPreview(result.changes);
+                    if (result?.changes.length) setConfigPreview(result.changes);
+                    else if (result) setNotice("There are no changes to review.");
                   }}
-                  className={`${button} self-end border border-primary/30 text-primary`}
+                  className={`${button} bg-primary text-primary-foreground`}
                 >
                   {busy === "config" ? (
                     <Loader2 size={16} className="animate-spin" />
@@ -512,9 +500,9 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                   )}
                   Review changes
                 </button>
-              </div>
+              )}
               {configPreview.length > 0 && (
-                <div className="mt-4 rounded-xl bg-muted/40 p-4">
+                <div className="rounded-xl bg-muted/40 p-4">
                   <p className="font-bold">
                     Review {configPreview.length} setting changes
                   </p>
@@ -538,6 +526,7 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                       onChange={(event) =>
                         setConfigConfirmation(event.target.value)
                       }
+                      aria-label="Type ACTIVATE RULES to confirm"
                       placeholder="Type ACTIVATE RULES"
                       className={control}
                     />
@@ -552,14 +541,12 @@ export function EconomySeasonsWorkspace({ canReset }: { canReset: boolean }) {
                               action: "activate_config",
                               npConfig,
                               xpConfig,
-                              reason: configReason,
                               confirmation: configConfirmation,
                             },
                             "activate-config",
                           )
                         ) {
                           setConfigPreview([]);
-                          setConfigReason("");
                           setConfigConfirmation("");
                           setNotice("New NP and XP rules are active.");
                         }

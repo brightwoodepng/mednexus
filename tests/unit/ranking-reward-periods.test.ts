@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { previousRankingPeriod, rankingRewardWindow } from "@/lib/ranking-reward-periods"
 import { ECONOMY_CONFIG } from "@/lib/economy-config"
 import { XP_CONFIG } from "@/lib/xp-config"
-import { applyEarningPreset, earningPresets, earningPresetRates } from "@/lib/economy-earning-presets"
+import { applyEarningPreset, earningPresets } from "@/lib/economy-earning-presets"
 import { validateEconomyConfig } from "@/lib/economy-runtime-config"
 
 describe("ranking rewards", () => {
@@ -24,14 +24,15 @@ describe("ranking rewards", () => {
     expect(rankingRewardWindow("alltime", "lifetime", now)).toEqual({ start: null, end: null })
   })
 
-  it("uses current store pricing and preserves prices, caps and clinical thresholds", () => {
-    const np = { ...ECONOMY_CONFIG, store: { ...ECONOMY_CONFIG.store, catalog: {
-      ...ECONOMY_CONFIG.store.catalog, frame_mythic_heartbeat: { ...ECONOMY_CONFIG.store.catalog.frame_mythic_heartbeat, price: 40000 },
-    } } }
-    expect(earningPresets.map(preset => earningPresetRates(np, preset).npPerCorrect)).toEqual([500, 290, 200])
+  it("sets fixed preset rates and preserves prices, caps and clinical thresholds", () => {
+    const np = ECONOMY_CONFIG
+    expect(earningPresets.map(({ npPerCorrect, xpPerCorrect }) => [npPerCorrect, xpPerCorrect]))
+      .toEqual([[50, 20], [35, 15], [20, 10]])
     for (const preset of earningPresets) {
       const draft = applyEarningPreset(np, XP_CONFIG, preset)
       expect(validateEconomyConfig(draft.np, draft.xp)).toEqual([])
+      expect(draft.np.questionRewards.trialTutor.correct).toBe(preset.npPerCorrect)
+      expect(draft.xp.trial.correct).toBe(preset.xpPerCorrect)
       expect(draft.np.store).toEqual(np.store)
       expect(draft.np.repeatableDailyCeiling).toBe(np.repeatableDailyCeiling)
       expect(draft.xp.clinicalRanks).toEqual(XP_CONFIG.clinicalRanks)
