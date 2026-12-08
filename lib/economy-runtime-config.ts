@@ -48,10 +48,11 @@ export function validateEconomyConfig(npConfig: unknown, xpConfig: unknown): str
   const xp = xpConfig as { clinicalRanks?: Array<{ minimumXP?: number }> } | null
   const thresholds = xp?.clinicalRanks?.map(rank => Number(rank.minimumXP)) ?? []
   if (thresholds.some((value, index) => index > 0 && value <= thresholds[index - 1])) errors.push("Clinical rank XP thresholds must increase from one rank to the next.")
-  const repeat = (npConfig as { repeatReward?: { percent?: number; maxRewardedRepeats?: number } } | null)?.repeatReward
+  const repeat = (npConfig as { repeatReward?: { percent?: number; decayPercent?: number; maxRewardedRepeats?: number } } | null)?.repeatReward
   if (repeat && (!Number.isInteger(repeat.percent) || repeat.percent! < 0 || repeat.percent! > 100 ||
+    (repeat.decayPercent !== undefined && (!Number.isInteger(repeat.decayPercent) || repeat.decayPercent < 0 || repeat.decayPercent > 100)) ||
     !Number.isSafeInteger(repeat.maxRewardedRepeats) || repeat.maxRewardedRepeats! < 0)) {
-    errors.push("Repeat rewards require a percentage from 0 to 100 and a non-negative whole number of repeats.")
+    errors.push("Repeat rewards require percentages from 0 to 100 and a non-negative whole number of repeats.")
   }
   const np = npConfig as { examRewards?: { accuracyMultipliers?: Array<{ minimumAccuracy?: number }> }; enabledEarningModes?: Record<string, unknown> } | null
   const accuracyBands = np?.examRewards?.accuracyMultipliers?.map(item => Number(item.minimumAccuracy)) ?? []

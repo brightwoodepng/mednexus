@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { repeatRewardMultiplier } from "@/lib/repeat-rewards"
 import { previewTrialAnswerRewards } from "@/lib/trial-reward-feedback"
 
 const rates = {
@@ -22,6 +23,15 @@ describe("Trial reward feedback", () => {
       .toMatchObject({ np: 0, xp: 0 })
     expect(previewTrialAnswerRewards({ ...rates, repeatRule, repeats: {} }, correct, "0"))
       .toMatchObject({ np: 5, xp: 10 })
+  })
+
+  it("compounds the reduction after the second correct answer and stops at the configured repeat limit", () => {
+    const rule = { percent: 50, decayPercent: 13, maxRewardedRepeats: 3 }
+    expect(repeatRewardMultiplier(0, rule)).toBe(1)
+    expect(repeatRewardMultiplier(1, rule)).toBe(0.5)
+    expect(repeatRewardMultiplier(2, rule)).toBeCloseTo(0.435)
+    expect(repeatRewardMultiplier(3, rule)).toBeCloseTo(0.37845)
+    expect(repeatRewardMultiplier(4, rule)).toBe(0)
   })
 
   it("allows configurable incorrect answer rewards and mode opt-out", () => {

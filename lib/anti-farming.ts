@@ -1,18 +1,7 @@
 import { hasRepeatReduction, repeatRewardMultiplier } from "@/lib/repeat-rewards"
 // ── Anti-Farming Engine ────────────────────────────────────────────────────────
-// Enforces three NP integrity rules:
-//   1. 3-Repeat Cap    — a question that a user has answered correctly ≥3 times
-//                        yields 0 NP on all subsequent correct answers.
-//   2. Discipline Fatigue — once a user has earned ≥1000 NP in a single
-//                        discipline over the rolling 7-day window, further
-//                        questions in that discipline yield 0 NP.
-//   3. Exam Abandonment — if an "exam" session is opened but never properly
-//                        submitted, it is marked "abandoned" and all unanswered
-//                        questions are recorded as incorrect in the user's
-//                        question-progress table (hurts their accuracy).
-//
-// All DB writes are done via a passed-in PoolClient so callers can wrap them
-// inside their own transaction.
+// Calculates verified session rewards and tracks each learner’s correct answers.
+// Callers supply a transaction so progress and payouts can be written together.
 
 import type { PoolClient } from "pg"
 import pool from "@/lib/db"
@@ -188,9 +177,9 @@ export async function calculateSessionNP(
   const repeatCounts = new Map<string, number>()
   if (hasRepeatReduction(config.repeatReward) && sessionData.length) {
     const { rows } = await client.query<{ question_id: string; correct_count: number }>(
-      `SELECT question_id, correct_count FROM mednexus_user_question_progress
-       WHERE user_id=$1 AND season_id=$2 AND reward_scope=$3 AND question_id=ANY($4::text[])`,
-      [userId, seasonId, rewardScope, sessionData.map(question => question.questionId)],
+      `SELECT question_id, SUM(correct_count)::int AS correct_count FROM mednexus_user_question_progress
+       WHERE user_id=$1 AND season_id=$2 AND question_id=ANY($3::text[]) GROUP BY question_id`,
+      [userId, seasonId, sessionData.map(question => question.questionId)],
     )
     for (const row of rows) repeatCounts.set(row.question_id, row.correct_count)
   }

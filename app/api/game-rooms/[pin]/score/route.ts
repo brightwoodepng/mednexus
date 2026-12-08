@@ -234,8 +234,8 @@ export async function POST(
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`mednexus:activity-integrity:${playerId}`])
       const repeatRule = economyConfig.repeatReward
       const prior = hasRepeatReduction(repeatRule) && correctQuestions.length ? await client.query<{ question_id: string; correct_count: number }>(
-        `SELECT question_id, correct_count FROM mednexus_user_question_progress
-         WHERE season_id=$1 AND user_id=$2 AND reward_scope='multiplayer' AND question_id=ANY($3::text[])`,
+        `SELECT question_id, SUM(correct_count)::int AS correct_count FROM mednexus_user_question_progress
+         WHERE season_id=$1 AND user_id=$2 AND question_id=ANY($3::text[]) GROUP BY question_id`,
         [season.id, playerId, correctQuestions.map(question => question.id)],
       ) : { rows: [] }
       const repeatCounts = new Map(prior.rows.map(row => [row.question_id, row.correct_count]))

@@ -323,8 +323,8 @@ async function rewardAnswer(client: PoolClient, room: RoomRow, question: RoomQue
   if (correct) {
     if (hasRepeatReduction(economyConfig.repeatReward)) {
       const prior = await client.query<{ correct_count: number }>(
-        `SELECT correct_count FROM mednexus_user_question_progress
-         WHERE season_id=$1 AND user_id=$2 AND reward_scope='group_study' AND question_id=$3`,
+        `SELECT COALESCE(SUM(correct_count), 0)::int AS correct_count FROM mednexus_user_question_progress
+         WHERE season_id=$1 AND user_id=$2 AND question_id=$3`,
         [season.id, userId, question.question_id],
       )
       multiplier = repeatRewardMultiplier(prior.rows[0]?.correct_count ?? 0, economyConfig.repeatReward)
