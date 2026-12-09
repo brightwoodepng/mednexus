@@ -47,7 +47,7 @@ interface QuizSimulatorProps {
   session: QuizSession
   onSessionChange: (session: QuizSession) => void
   onExit: () => void
-  onComplete: (result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string) => void
+  onComplete: (result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string, rewardAttemptId?: string) => void
 }
 
 const SWIPE_HINT_STORAGE_KEY = "mednexus-quiz-swipe-hint:v1"
@@ -71,7 +71,7 @@ function TrialRewardPopup({ np, xp }: { np: number; xp: number }) {
 
 export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled = false, session, onSessionChange, onExit, onComplete }: QuizSimulatorProps) {
   const { user, progress, toggleFlag, recordHistory } = useApp()
-  const { submitGameResult, startScoredActivity } = useEconomy()
+  const { queueQuizReward, startScoredActivity } = useEconomy()
   const { triggerError, isShaking, isFlashing } = useErrorFeedback()
   // Dynamic Streak Engine — strictly Trial Mode + gamification opt-in. Dormant otherwise.
   const gameTrial = mode === "trial" && gamificationEnabled
@@ -97,17 +97,10 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   useEffect(() => { setKeyboardOption(null) }, [index])
   const requiresAnswerLock = mode === "trial" && session.lockAnswers
 
-  // Per-question session data for anti-farming payout
-  const sessionDataRef   = useRef<{questionId:string;discipline:string;isCorrect:boolean;currentStreak:number}[]>([])
   // Guard both manual submission and the Exam timer.
   const submissionStarted = useRef(false)
   const scoredSessionPromiseRef = useRef<Promise<string | null> | null>(null)
   const sessionRef = useRef(session)
-  // Local streak tracking (for NP bonus calc; separate from streak engine state)
-  const currentStreakRef = useRef(0)
-  // Synced copy of streakEngine.bestStreak for use inside callbacks
-  const bestStreakRef    = useRef(0)
-
   const startedAt = useRef(session.startedAt)
 
   const current = questions[index]
@@ -187,8 +180,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     return () => window.clearTimeout(timeout)
   }, [])
 
-  useEffect(() => { bestStreakRef.current = streakEngine.bestStreak }, [streakEngine.bestStreak])
-
   function isAnswerCorrect(
     ans: string | string[] | null,
     correct: string | string[] | null,
@@ -203,13 +194,13 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
   }
 
   const beginScoredSession = useCallback(() => {
-    if (!user?.uid || user.uid.startsWith("guest")) return
+    if (!user?.uid || user.uid.startsWith("guest") || !navigator.onLine) return
     if (scoredSessionPromiseRef.current) return
     if (sessionRef.current.scoringSessionId) {
       scoredSessionPromiseRef.current = Promise.resolve(sessionRef.current.scoringSessionId)
       return
     }
-    scoredSessionPromiseRef.current = startScoredActivity(mode, questions.map(q => q.id)).then(scoringSessionId => {
+    scoredSessionPromiseRef.current = startScoredActivity(mode, questions.map(q => q.id), String(sessionRef.current.startedAt)).then(scoringSessionId => {
       if (scoringSessionId) {
         sessionRef.current = { ...sessionRef.current, scoringSessionId }
         onSessionChange(sessionRef.current)
@@ -254,7 +245,7 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     onSessionChange(sessionRef.current)
   }, [answers, pendingSelections, index, onSessionChange, progress.flaggedQuestionIds, questions, sataLocked, sataSelections, struck])
 
-  const submitBlock = useCallback(async () => {
+  const submitBlock = useCallback(() => {
     if (submissionStarted.current) return
     submissionStarted.current = true
     setSubmitting(true)
@@ -275,47 +266,18 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     }))
     recordHistory(unrecordedQuizHistory({ ...sessionRef.current, recordedQuestionIds: session.recordedQuestionIds }, history))
 
-    let earnedNP: number | undefined
-    let earnedXP: number | undefined
-    let payoutError: string | undefined
-    if (user?.role === "user") {
-      try {
-        const sessionId = await scoredSessionPromiseRef.current
-        if (!sessionId) throw new Error("Missing scoring session")
-        const sessionData = mode === "exam"
-          ? history.map(entry => ({ questionId: entry.questionId, discipline: entry.subject, isCorrect: entry.isCorrect, currentStreak: 0 }))
-          : sessionDataRef.current
-        const data = await submitGameResult({
-          mode,
-          score: result.percentage,
-          correct: result.correct,
-          total: result.total,
-          bestStreak: mode === "exam" ? 0 : bestStreakRef.current,
-          isNewHigh: false,
-          sessionData,
-          sessionId,
-          answers,
-          orderedAnswers: questions.map(question => ({ questionId: question.id, answer: answers[question.id] ?? null })),
-          completionReason: "pool_completed",
-          clientRoundStartedAt: new Date(startedAt.current).toISOString(),
-          clientRoundFinishedAt: new Date().toISOString(),
-          selectedQuestionCount: questions.length,
-          answeredQuestionCount: questions.length,
-          ...(mode === "exam" ? { examMeta: {
-            accuracy: result.percentage, correct: result.correct, total: result.total,
-            primaryDiscipline: sessionData[0]?.discipline ?? "",
-          } } : {}),
-        })
-        if (!data) throw new Error("Payout unavailable")
-        earnedNP = data.earned
-        earnedXP = data.xpEarned
-      } catch {
-        payoutError = "NP and XP could not be verified. Your quiz result was still saved."
-      }
-    }
-
-    onComplete(result, history, earnedNP, earnedXP, payoutError)
-  }, [questions, answers, mode, recordHistory, onComplete, submitGameResult, user, session.recordedQuestionIds, session.startedAt])
+    const attemptId = user?.role === "user" && !user.uid.startsWith("guest")
+      ? String(session.startedAt) : undefined
+    const queued = attemptId && queueQuizReward({
+      attemptId,
+      mode,
+      sessionId: sessionRef.current.scoringSessionId,
+      orderedAnswers: questions.map(question => ({ questionId: question.id, answer: answers[question.id] ?? null })),
+      finishedAt: new Date(now).toISOString(),
+    })
+    onComplete(result, history, undefined, undefined, attemptId && !queued
+      ? "Rewards could not be queued on this device." : undefined, queued ? attemptId : undefined)
+  }, [questions, answers, mode, recordHistory, onComplete, queueQuizReward, user, session.recordedQuestionIds, session.startedAt])
 
   // Exam timer
   useEffect(() => {
@@ -374,16 +336,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
     setAnswers(prev => ({ ...prev, [current.id]: optionId }))
 
     const isCorrect = optionId === (current.correctAnswer as string)
-    const newStreak = isCorrect ? currentStreakRef.current + 1 : 0
-    currentStreakRef.current = newStreak
-
-    // Only locked answers count toward history, streaks, and rewards.
-    if (!sessionDataRef.current.some((d) => d.questionId === current.id)) {
-      sessionDataRef.current.push({
-        questionId: current.id, discipline: current.subject, isCorrect, currentStreak: newStreak,
-      })
-    }
-
     if (gamificationEnabled) {
       if (!isCorrect) triggerError()
       streakEngine.recordAnswer(isCorrect)
@@ -407,15 +359,6 @@ export function QuizSimulator({ questions, moduleName, mode, gamificationEnabled
       const ca = [...sataCorrectAnswers].sort()
       const sa = [...sataSelected].sort()
       const correct   = ca.length === sa.length && ca.every((c, i) => c === sa[i])
-      const newStreak = correct ? currentStreakRef.current + 1 : 0
-      currentStreakRef.current = newStreak
-
-      if (!sessionDataRef.current.some((d) => d.questionId === current.id)) {
-        sessionDataRef.current.push({
-          questionId: current.id, discipline: current.subject, isCorrect: correct, currentStreak: newStreak,
-        })
-      }
-
       if (gamificationEnabled) {
         if (!correct) triggerError()
         streakEngine.recordAnswer(correct)

@@ -1,4 +1,5 @@
 import { academicAccessEnabled, learnerAcademicLevel, mcqAcademicAccess } from "@/lib/content-academic-levels"
+import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import pool from "@/lib/db"
 import { requireRegisteredUser, unauthorized } from "@/lib/request-auth"
@@ -102,7 +103,7 @@ export async function POST(req: NextRequest) {
   try {
     const auth = await requireRegisteredUser(req)
     if (!auth) return unauthorized()
-    const { mode, questionIds } = await req.json()
+    const { mode, questionIds, clientAttemptId } = await req.json()
     if (
       typeof mode !== "string"
       || !SCORABLE_MODES.has(mode)
@@ -116,6 +117,26 @@ export async function POST(req: NextRequest) {
         { error: "A valid mode and a bounded list of question IDs are required" },
         { status: 400 },
       )
+    }
+
+    if (clientAttemptId !== undefined && ((mode !== "trial" && mode !== "exam")
+      || typeof clientAttemptId !== "string" || !/^\d{13}$/.test(clientAttemptId))) {
+      return NextResponse.json({ error: "Invalid quiz attempt ID" }, { status: 400 })
+    }
+    const sessionId = clientAttemptId === undefined ? `esess-${crypto.randomUUID()}`
+      : `esess-quiz-${createHash("sha256").update(JSON.stringify([auth.uid, mode, clientAttemptId])).digest("hex")}`
+    async function existingAttempt() {
+      const { rows } = await pool.query<{ question_ids: string[] }>(
+        "SELECT question_ids FROM mednexus_exam_sessions WHERE id=$1 AND user_id=$2", [sessionId, auth!.uid],
+      )
+      if (!rows.length) return null
+      return JSON.stringify(rows[0].question_ids) === JSON.stringify(questionIds)
+        ? NextResponse.json({ sessionId })
+        : NextResponse.json({ error: "Quiz attempt has a different question set" }, { status: 409 })
+    }
+    if (clientAttemptId !== undefined) {
+      const existing = await existingAttempt()
+      if (existing) return existing
     }
 
     const loaded = await loadQuestionSnapshot(questionIds, SOLO_GAME_MODES.has(mode), academicAccessEnabled() ? await learnerAcademicLevel(auth) : null)
@@ -132,13 +153,16 @@ export async function POST(req: NextRequest) {
 
     await abandonStaleSessions(auth.uid)
     const season = await getActiveSeason(pool)
-    const sessionId = `esess-${crypto.randomUUID()}`
-    await pool.query(
+    const inserted = await pool.query(
       `INSERT INTO mednexus_exam_sessions
         (id, user_id, season_id, mode, question_ids, answer_key, status)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'active')`,
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'active')
+       ON CONFLICT (id) DO NOTHING RETURNING id`,
       [sessionId, auth.uid, season.id, mode, JSON.stringify(questionIds), JSON.stringify(loaded.snapshot)],
     )
+    if (!inserted.rowCount && clientAttemptId !== undefined) {
+      return await existingAttempt() ?? NextResponse.json({ error: "Could not start quiz attempt" }, { status: 409 })
+    }
     return NextResponse.json({ sessionId, duplicateCounts: loaded.duplicateCounts })
   } catch (error) {
     console.error("economy session POST", error)
@@ -277,7 +301,10 @@ export async function PATCH(req: NextRequest) {
       ],
     )
     if (!updated.rowCount && session.rows[0].status !== "completed") {
-      return NextResponse.json({ error: "Activity can no longer be completed" }, { status: 409 })
+      const latest = await pool.query("SELECT status FROM mednexus_exam_sessions WHERE id=$1 AND user_id=$2", [sessionId, auth.uid])
+      if (latest.rows[0]?.status !== "completed") {
+        return NextResponse.json({ error: "Activity can no longer be completed" }, { status: 409 })
+      }
     }
     return NextResponse.json({ ok: true })
   } catch (error) {

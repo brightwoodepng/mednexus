@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef, ty
 import { type BountyDef, type StoreItem } from "@/lib/economy"
 import type { DailyLoginResult } from "@/lib/anti-farming"
 import { useApp } from "@/contexts/app-context"
+import { quizRewardKey, quizRewardPrefix, QuizRewardRequestError, settleQuizReward, type QueuedQuizReward } from "@/lib/queued-quiz-rewards"
 import { multiplayerApi } from "@/lib/multiplayer-api"
 
 export interface BountyWithProgress extends BountyDef {
@@ -51,7 +52,9 @@ export interface EconomyContextValue {
   isItemUsed: (itemId: string, questionId: string) => boolean
   equipCosmetic: (type: "title" | "frame" | "highlight" | "avatar", itemId: string | null) => Promise<{ ok: boolean; error?: string }>
   grantDevNP: () => Promise<{ ok: boolean; error?: string }>
-  startScoredActivity: (mode: string, questionIds: string[]) => Promise<string | null>
+  startScoredActivity: (mode: string, questionIds: string[], clientAttemptId?: string) => Promise<string | null>
+  queueQuizReward: (attempt: QueuedQuizReward) => boolean
+  lastQuizReward: { uid: string; attemptId: string; payout: PayoutResponse | null } | null
   submitGameResult: (payload: {
     mode: string
     score: number
@@ -95,6 +98,7 @@ function economyHeaders(): Record<string, string> {
 
 export function EconomyProvider({ children }: { children: ReactNode }) {
   const { user } = useApp()
+  const [lastQuizReward, setLastQuizReward] = useState<EconomyContextValue["lastQuizReward"]>(null)
   const [balance, setBalance]                       = useState(0)
   const [lifetimeEarned, setLifetimeEarned]         = useState(0)
   const [rankPoints, setRankPoints]                 = useState(0)
@@ -346,10 +350,82 @@ export function EconomyProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.uid, lifetimeEarned, rankPoints])
 
-  const startScoredActivity = useCallback(async (mode: string, questionIds: string[]) => {
+  const queueQuizReward = useCallback((attempt: QueuedQuizReward) => {
+    if (!user?.uid) return false
+    try {
+      localStorage.setItem(quizRewardKey(user.uid, attempt.attemptId), JSON.stringify(attempt))
+      window.dispatchEvent(new Event("mednexus:quiz-rewards-ready"))
+      return true
+    } catch {
+      return false
+    }
+  }, [user?.uid])
+
+  useEffect(() => {
+    const uid = user?.uid
+    if (!uid || user?.role !== "user" || uid.startsWith("guest")) return
+    const controller = new AbortController()
+    const prefix = quizRewardPrefix(uid)
+    let running = false
+    const flush = async () => {
+      if (running || !navigator.onLine || document.visibilityState === "hidden") return
+      running = true
+      try {
+        const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix)).sort()
+        for (const key of keys) {
+          if (controller.signal.aborted || currentUserIdRef.current !== uid) break
+          const queued = localStorage.getItem(key)
+          if (!queued) continue
+          try {
+            const attempt = JSON.parse(queued) as QueuedQuizReward
+            const payout = await settleQuizReward(attempt, async <T,>(path: string, method: string, body: object) => {
+              const response = await fetch(path, {
+                method, headers: { "Content-Type": "application/json", ...economyHeaders() },
+                body: JSON.stringify(body),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+              })
+              if (!response.ok) throw new QuizRewardRequestError(response.status)
+              return await response.json() as T
+            })
+            if (controller.signal.aborted || currentUserIdRef.current !== uid) break
+            localStorage.removeItem(key)
+            setLastQuizReward({ uid, attemptId: attempt.attemptId, payout })
+            if (payout.wallet) {
+              setBalance(payout.wallet.balance)
+              setLifetimeEarned(payout.wallet.lifetimeEarned)
+              setRankPoints(payout.wallet.rankPoints)
+            }
+            if (payout.bounties) setBounties(payout.bounties)
+            if (typeof payout.lifetimeXP === "number") setLifetimeXP(payout.lifetimeXP)
+          } catch (error) {
+            // Keep the attempt for connection failures, server outages and auth refreshes.
+            if (!(error instanceof QuizRewardRequestError) || ![400, 403, 404, 409, 422].includes(error.status)) break
+            localStorage.removeItem(key)
+            setLastQuizReward({ uid, attemptId: key.slice(prefix.length), payout: null })
+          }
+        }
+      } catch { /* Storage can be unavailable in a restricted browser. */ }
+      finally { running = false }
+    }
+    const retry = () => { void flush() }
+    retry()
+    const timer = window.setInterval(retry, 30_000)
+    window.addEventListener("online", retry)
+    window.addEventListener("mednexus:quiz-rewards-ready", retry)
+    document.addEventListener("visibilitychange", retry)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener("online", retry)
+      window.removeEventListener("mednexus:quiz-rewards-ready", retry)
+      document.removeEventListener("visibilitychange", retry)
+    }
+  }, [user?.uid, user?.role])
+
+  const startScoredActivity = useCallback(async (mode: string, questionIds: string[], clientAttemptId?: string) => {
     if (!user?.uid) return null
     try {
-      const res = await fetch("/api/economy/session", { method: "POST", headers: { "Content-Type": "application/json", ...economyHeaders() }, body: JSON.stringify({ uid: user.uid, mode, questionIds }) })
+      const res = await fetch("/api/economy/session", { method: "POST", headers: { "Content-Type": "application/json", ...economyHeaders() }, body: JSON.stringify({ uid: user.uid, mode, questionIds, clientAttemptId }) })
       if (!res.ok) return null
       const sessionId = (await res.json()).sessionId ?? null
       if (sessionId) {
@@ -455,7 +531,7 @@ export function EconomyProvider({ children }: { children: ReactNode }) {
       isItemUsePending, isItemUsed,
       dailyLoginReward, clearDailyLoginReward,
       refresh, claimBounty, purchase, useItem, equipCosmetic, grantDevNP,
-      startScoredActivity, submitGameResult, submitMultiplayerResult,
+      startScoredActivity, queueQuizReward, lastQuizReward, submitGameResult, submitMultiplayerResult,
     }}>
       {children}
     </EconomyContext.Provider>

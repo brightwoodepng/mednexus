@@ -2,23 +2,13 @@ import { readFile } from "node:fs/promises"
 import { describe, expect, it } from "vitest"
 
 describe("quiz economy session lifecycle", () => {
-  it("waits for the scoring session before every quiz payout", async () => {
+  it("saves history and queues rewards before showing results without waiting for the network", async () => {
     const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
-
-    expect(quiz).toContain("scoredSessionPromiseRef")
-    expect(quiz).toContain("const sessionId = await scoredSessionPromiseRef.current")
-    expect(quiz).not.toContain("scoredSessionIdRef")
-  })
-
-  it("finalizes both Trial variants through Submit Block with one payout", async () => {
-    const quiz = await readFile("components/quiz-simulator.tsx", "utf8")
-
-    expect(quiz.match(/await submitGameResult\(/g)).toHaveLength(1)
-    expect(quiz).toContain("if (submissionStarted.current) return")
-    expect(quiz).toContain("earnedNP = data.earned")
-    expect(quiz).toContain("earnedXP = data.xpEarned")
-    expect(quiz).toContain("onComplete(result, history, earnedNP, earnedXP, payoutError)")
-    expect(quiz).not.toContain("setShowGrandFinale(true)")
+    const submit = quiz.slice(quiz.indexOf("const submitBlock"), quiz.indexOf("// Exam timer"))
+    expect(submit).toContain("if (submissionStarted.current) return")
+    expect(submit).toContain("recordHistory(")
+    expect(submit.indexOf("queueQuizReward(")).toBeLessThan(submit.indexOf("onComplete("))
+    expect(submit).not.toContain("await")
   })
 
   it("shows a confirmed Trial award or a visible payout failure on results", async () => {
