@@ -1,5 +1,8 @@
 "use client"
 
+import { useApp } from "@/contexts/app-context"
+import { useEconomy } from "@/contexts/economy-context"
+import { quizRewardKey } from "@/lib/queued-quiz-rewards"
 import { useState } from "react"
 import type { BlockResult, Question, QuizMode } from "@/lib/types"
 import { CheckIcon, XIcon, EyeOffIcon, RotateCcwIcon, LayoutDashboardIcon } from "@/components/icons"
@@ -15,13 +18,25 @@ interface ResultsScreenProps {
   earnedNP?: number
   earnedXP?: number
   payoutError?: string
+  rewardAttemptId?: string
   onReturn: () => void
   onRetry: () => void
   onShuffle?: () => void
 }
 
-export function ResultsScreen({ result, moduleName, mode, questions, answers, earnedNP, earnedXP, payoutError, onReturn, onRetry, onShuffle }: ResultsScreenProps) {
+export function ResultsScreen({ result, moduleName, mode, questions, answers, earnedNP: initialNP, earnedXP: initialXP, payoutError, rewardAttemptId, onReturn, onRetry, onShuffle }: ResultsScreenProps) {
   const [showReview, setShowReview] = useState(false)
+  const { user } = useApp()
+  const { lastQuizReward } = useEconomy()
+  const receipt = rewardAttemptId && lastQuizReward?.uid === user?.uid && lastQuizReward?.attemptId === rewardAttemptId
+    ? lastQuizReward : null
+  const earnedNP = receipt?.payout?.earned ?? initialNP
+  const earnedXP = receipt?.payout?.xpEarned ?? initialXP
+  let pending = false
+  if (!receipt && user && rewardAttemptId) {
+    try { pending = Boolean(localStorage.getItem(quizRewardKey(user.uid, rewardAttemptId))) } catch {}
+  }
+  const rewardError = payoutError ?? (receipt && !receipt.payout ? "NP and XP could not be verified." : undefined)
   const canReview = mode === "trial" && questions && questions.length > 0 && answers
 
   return (
@@ -50,7 +65,8 @@ export function ResultsScreen({ result, moduleName, mode, questions, answers, ea
               {earnedXP !== undefined && <span aria-label="Verified Experience" className="inline-flex items-center gap-2 rounded-lg bg-violet-500/10 px-3 py-1.5 text-sm font-semibold text-violet-700 dark:text-violet-300"><Sparkles size={16} />{earnedXP.toLocaleString()} XP</span>}
             </div>
           )}
-          {payoutError && <p role="alert" aria-label="NP credit was not confirmed" className="mt-3 text-sm text-amber-700 dark:text-amber-300">{payoutError}</p>}
+          {pending && <p role="status" className="mt-3 text-sm text-muted-foreground">NP and XP will sync automatically when you’re online.</p>}
+          {rewardError && <p role="alert" aria-label="NP credit was not confirmed" className="mt-3 text-sm text-amber-700 dark:text-amber-300">{rewardError}</p>}
         </section>
 
         {/* Raw numbers */}

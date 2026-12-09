@@ -505,6 +505,7 @@ export function MedNexusApp() {
     earnedNP?: number
     earnedXP?: number
     payoutError?: string
+    rewardAttemptId?: string
     gamificationEnabled?: boolean
     lockAnswers?: boolean
   } | null>(null)
@@ -827,7 +828,7 @@ export function MedNexusApp() {
     }
   }
 
-  function handleQuizComplete(result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string) {
+  function handleQuizComplete(result: BlockResult, history: HistoryEntry[], earnedNP?: number, earnedXP?: number, payoutError?: string, rewardAttemptId?: string) {
     if (!activeQuiz) return
     if (activeQuiz.mode === "exam" && result.timeTakenMs !== undefined) {
       const score: ExamScore = {
@@ -860,6 +861,7 @@ export function MedNexusApp() {
       earnedNP,
       earnedXP,
       payoutError,
+      rewardAttemptId,
     }
     setLastResult(completedResult)
     if (user) {
@@ -1021,7 +1023,7 @@ export function MedNexusApp() {
           {safeScreen === "store-cosmetics" && <NexusStoreCosmeticsPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "store-vault" && <NexusStoreVaultPage onBack={() => handleScreenNavigation("store")} />}
           {safeScreen === "results" && !lastResult && <p role="status">The results for this attempt are unavailable on this device.</p>}
-          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} onShuffle={lastResult.lastSetup && lastResult.mode === "trial" ? shuffleNewQuestions : undefined} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
+          {safeScreen === "results" && lastResult && <ResultsScreen result={lastResult.result} moduleName={lastResult.moduleName} mode={lastResult.mode} questions={lastResult.questions} answers={lastResult.answers} earnedNP={lastResult.earnedNP} earnedXP={lastResult.earnedXP} payoutError={lastResult.payoutError} rewardAttemptId={lastResult.rewardAttemptId} onShuffle={lastResult.lastSetup && lastResult.mode === "trial" ? shuffleNewQuestions : undefined} onReturn={() => handleScreenNavigation("dashboard")} onRetry={() => { if (lastResult.lastSetup) handleReadyForQuiz(lastResult.lastSetup) }} />}
     </LearnerWorkspaceShell>
       {preparingQuiz && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 backdrop-blur-sm"><p role="status" className="rounded-xl bg-card p-5 font-semibold shadow-lg">Loading questions…</p></div>}
       <Modal open={Boolean(quizSetupError)} onClose={() => setQuizSetupError("")} title="Unable to open questions"><p role="alert">{quizSetupError}</p></Modal>
