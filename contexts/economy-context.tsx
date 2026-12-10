@@ -182,15 +182,17 @@ export function EconomyProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (user?.role !== "user") return
-    const refreshVisible = () => {
-      if (navigator.onLine && document.visibilityState !== "hidden") void refresh()
+    let lastForegroundRefresh = Date.now()
+    const refreshVisible = (event: Event) => {
+      if (!navigator.onLine || document.visibilityState === "hidden") return
+      if (event.type !== "online" && Date.now() - lastForegroundRefresh < 15_000) return
+      lastForegroundRefresh = Date.now()
+      void refresh()
     }
-    const timer = window.setInterval(refreshVisible, 60000)
     window.addEventListener("focus", refreshVisible)
     window.addEventListener("online", refreshVisible)
     document.addEventListener("visibilitychange", refreshVisible)
     return () => {
-      window.clearInterval(timer)
       window.removeEventListener("focus", refreshVisible)
       window.removeEventListener("online", refreshVisible)
       document.removeEventListener("visibilitychange", refreshVisible)

@@ -6,9 +6,6 @@ import { NotificationOverlay } from "@/components/notification-overlay"
 import { useApp } from "@/contexts/app-context"
 import { useApplicationShell, type NotificationPreview } from "@/components/authenticated-application-shell"
 
-// Mutations in the overlay update the badge optimistically, so polling is only a
-// fallback for notifications created outside this browser session.
-const POLL_INTERVAL = 60_000
 const UNREAD_STALE_TIME = 15_000
 
 /** Read the stored auth token from localStorage (same keys as app-context). */
@@ -66,22 +63,22 @@ export function NotificationBell({ borderless = false, realistic = false }: { bo
     })
     refreshInFlight.current = request
     return request
-  }, [setUnreadCount, setLatestNotification, user?.role])
+  }, [setUnreadCount, setLatestNotification, user?.role, user?.uid])
 
   useEffect(() => {
     const check = async () => {
-      if (document.visibilityState !== "visible") return
+      if (!navigator.onLine || document.visibilityState !== "visible") return
       await refresh()
     }
     void check()
-    const timer = setInterval(() => { void check() }, POLL_INTERVAL)
     const onVisibility = () => { if (document.visibilityState === "visible") void check() }
     document.addEventListener("visibilitychange", onVisibility)
     window.addEventListener("online", onVisibility)
+    window.addEventListener("focus", onVisibility)
     return () => {
-      clearInterval(timer)
       document.removeEventListener("visibilitychange", onVisibility)
       window.removeEventListener("online", onVisibility)
+      window.removeEventListener("focus", onVisibility)
     }
   }, [refresh])
 
@@ -92,7 +89,7 @@ export function NotificationBell({ borderless = false, realistic = false }: { bo
 
   function handleClose() {
     setIsOpen(false)
-    void refresh() // reconcile unless a visibility/interval refresh just did so
+    if (navigator.onLine) void refresh(true)
   }
 
   return (

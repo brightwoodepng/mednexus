@@ -26,9 +26,11 @@ describe("notification centre",()=>{
     for(const field of ["group_study","rewards","rankings","announcements"])expect(preferenceApi).toContain(field)
   })
 
-  it("opens internal actions and refreshes unread state every minute",()=>{
+  it("opens internal actions and refreshes unread state on app activity",()=>{
     expect(overlay).toContain("window.location.assign(item.actionUrl)")
     expect(overlay).toContain("item.actionLabel")
-    expect(bell).toContain("const POLL_INTERVAL = 60_000")
+    expect(bell).toContain('addEventListener("visibilitychange"')
+    expect(bell).toContain('addEventListener("online"')
+    expect(bell).not.toContain("setInterval(")
   })
 })

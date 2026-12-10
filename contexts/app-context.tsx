@@ -389,7 +389,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } finally { refreshing = false }
     }
     void refreshProgress()
-    const timer = window.setInterval(() => void refreshProgress(), 15000)
+    // Retry durable writes after transient failures without polling for snapshots.
+    const pendingRetry = window.setInterval(() => {
+      if (pendingMutations.current.length && document.visibilityState === "visible") void flushProgress()
+    }, 30_000)
     window.addEventListener("online", refreshProgress)
     window.addEventListener("focus", refreshProgress)
     document.addEventListener("visibilitychange", refreshProgress)
@@ -397,7 +400,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener("pagehide", persistOnLeave)
     return () => {
       cancelled = true
-      window.clearInterval(timer)
+      window.clearInterval(pendingRetry)
       window.removeEventListener("online", refreshProgress)
       window.removeEventListener("focus", refreshProgress)
       document.removeEventListener("visibilitychange", refreshProgress)
