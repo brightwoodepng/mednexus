@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useApp } from "@/contexts/app-context"
 import { useTheme } from "@/contexts/theme-context"
 import { ChevronLeftIcon, ChevronRightIcon, LogOutIcon, PaletteIcon, StethoscopeIcon, LayoutDashboardIcon } from "@/components/icons"
@@ -51,28 +51,10 @@ export function Sidebar({ screen, onNavigate, onSelectStudyHub, onOpenThemes, mo
   const { activeStudyHub, workspaceSwitcherOpen, setWorkspaceSwitcherOpen } = useApplicationShell()
   const pathname = usePathname()
   const groupStudyActive = pathname.startsWith("/group-study")
-  const [hasLiveAssessments, setHasLiveAssessments] = useState(false)
   const hasWeakAreas = getWeakAreaQuestions(progress.history).length > 0
-  useEffect(() => {
-    if (activeStudyHub !== "mcq-qbank") return
-    let cancelled = false
-    const refresh = async () => {
-      try {
-        const response = await fetch("/api/assessments?page=1&pageSize=20", { cache: "no-store" })
-        if (!response.ok) return
-        const data = await response.json()
-        if (!cancelled) setHasLiveAssessments((data.assessments ?? []).some((assessment: { status?: string }) => assessment.status === "live"))
-      } catch {}
-    }
-    void refresh()
-    const timer = window.setInterval(refresh, 60_000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [activeStudyHub])
   const navigation = useMemo(() => getHubNavigation(activeStudyHub).filter(item =>
     item.id !== "weak-areas" || hasWeakAreas
-  ).filter(item =>
-    item.id !== "live-assessments" || hasLiveAssessments
-  ), [activeStudyHub, hasLiveAssessments, hasWeakAreas])
+  ), [activeStudyHub, hasWeakAreas])
   const nav = (next: Screen) => { onNavigate(next); onCloseMobile() }
   const openGroupStudy = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
